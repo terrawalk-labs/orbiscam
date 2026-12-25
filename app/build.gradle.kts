@@ -14,8 +14,8 @@ android {
         // available without legacy fallbacks. CameraX itself supports 21+.
         minSdk = 26
         targetSdk = 37
-        versionCode = 6
-        versionName = "0.0.6-beta"
+        versionCode = 7
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
