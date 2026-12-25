@@ -40,8 +40,12 @@ import androidx.compose.material.icons.filled.Nightlight
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.outlined.GridOn
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.PanoramaPhotosphere
 import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -70,6 +74,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.n30dyn4m1c.photosphere.camera.PhotoSphereCameraScreen
 import com.n30dyn4m1c.photosphere.orbiscam.AdbControlReceiver
 import com.n30dyn4m1c.photosphere.orbiscam.CalibrationAndLensesScreen
+import com.n30dyn4m1c.photosphere.orbiscam.GalleryViewerScreen
 import com.n30dyn4m1c.photosphere.orbiscam.PhotogrammetryScreen
 import com.n30dyn4m1c.photosphere.diagnostics.LagTracker
 import com.n30dyn4m1c.photosphere.importer.ImportPhotosScreen
@@ -198,6 +203,7 @@ class MainActivity : ComponentActivity() {
  */
 private enum class Entry {
     Capture,
+    Viewer,
     Import,
     Photogrammetry,
     Calibration,
@@ -227,6 +233,7 @@ private fun PhotoSphereApp(modifier: Modifier = Modifier) {
         mutableStateOf<Entry?>(
             when (initialMode) {
                 "capture" -> Entry.Capture
+                "viewer" -> Entry.Viewer
                 "photogrammetry" -> Entry.Photogrammetry
                 "calibration" -> Entry.Calibration
                 else -> null
@@ -435,9 +442,9 @@ private fun PhotoSphereApp(modifier: Modifier = Modifier) {
                     Logging.i("Entry: Capture")
                     entry = Entry.Capture
                 },
-                onImport = {
-                    Logging.i("Entry: Import")
-                    entry = Entry.Import
+                onViewer = {
+                    Logging.i("Entry: Viewer")
+                    entry = Entry.Viewer
                 },
                 onPhotogrammetry = {
                     Logging.i("Entry: Photogrammetry")
@@ -447,47 +454,12 @@ private fun PhotoSphereApp(modifier: Modifier = Modifier) {
                     Logging.i("Entry: Calibration")
                     entry = Entry.Calibration
                 },
-                onExtendedCapture = if (BuildConfig.DEBUG) {
-                    {
-                        Logging.i("Entry: Extended capture")
-                        runCatching {
-                            appContext.startActivity(
-                                Intent()
-                                    .setClassName(
-                                        appContext,
-                                        "com.n30dyn4m1c.photosphere.extendedcapture" +
-                                            ".ExtendedCaptureActivity",
-                                    )
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }.onFailure { error ->
-                            Logging.w("Extended capture entry failed", error)
-                        }
-                    }
-                } else {
-                    null
-                },
-                onHarnessTests = if (BuildConfig.DEBUG) {
-                    {
-                        Logging.i("Entry: Harness tests")
-                        runCatching {
-                            appContext.startActivity(
-                                Intent()
-                                    .setClassName(
-                                        appContext,
-                                        "com.n30dyn4m1c.photosphere.harness" +
-                                            ".DebugHarnessActivity",
-                                    )
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }.onFailure { error ->
-                            Logging.w("Harness tests entry failed", error)
-                        }
-                    }
-                } else {
-                    null
-                },
                 onOpenSettings = { showSettings = true },
+            )
+
+            entry == Entry.Viewer -> GalleryViewerScreen(
+                onOpenImport = { entry = Entry.Import },
+                onBack = { entry = null },
             )
 
             entry == Entry.Import -> ImportPhotosScreen(
@@ -496,16 +468,24 @@ private fun PhotoSphereApp(modifier: Modifier = Modifier) {
                     sphere = it
                     restitchOffer = null
                 },
-                onBack = { entry = null },
+                onBack = { entry = Entry.Viewer },
             )
 
-            entry == Entry.Photogrammetry -> PhotogrammetryScreen(
-                onBack = { entry = null },
-            )
+            entry == Entry.Photogrammetry -> RequirePermissions(
+                permissions = MainActivity.REQUIRED_PERMISSIONS,
+            ) {
+                PhotogrammetryScreen(
+                    onBack = { entry = null },
+                )
+            }
 
-            entry == Entry.Calibration -> CalibrationAndLensesScreen(
-                onBack = { entry = null },
-            )
+            entry == Entry.Calibration -> RequirePermissions(
+                permissions = MainActivity.REQUIRED_PERMISSIONS,
+            ) {
+                CalibrationAndLensesScreen(
+                    onBack = { entry = null },
+                )
+            }
 
             else -> RequirePermissions(
                 permissions = MainActivity.REQUIRED_PERMISSIONS,
@@ -516,7 +496,8 @@ private fun PhotoSphereApp(modifier: Modifier = Modifier) {
                         sphere = stitched
                         restitchOffer = offer
                         restitchStyle = offer?.madeWith ?: StitchStyle.Balanced
-                    }
+                    },
+                    onBack = { entry = null },
                 )
             }
         }
@@ -530,11 +511,9 @@ private fun PhotoSphereApp(modifier: Modifier = Modifier) {
 @Composable
 private fun EntryChooser(
     onCapture: () -> Unit,
-    onImport: () -> Unit,
+    onViewer: () -> Unit,
     onPhotogrammetry: () -> Unit,
     onCalibration: () -> Unit,
-    onExtendedCapture: (() -> Unit)?,
-    onHarnessTests: (() -> Unit)?,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -542,148 +521,118 @@ private fun EntryChooser(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 32.dp),
+                .padding(horizontal = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-        Text(
-            text = stringResource(R.string.entry_title),
-            style = MaterialTheme.typography.headlineSmall,
-            textAlign = TextAlign.Center,
-        )
-        Button(
-            onClick = onCapture,
-            shape = PillShape,
-            modifier = Modifier
-                .padding(top = 28.dp)
-                .fillMaxWidth()
-                .height(54.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.PhotoCamera,
-                contentDescription = null,
-                modifier = Modifier.size(22.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = stringResource(R.string.entry_capture),
-                style = MaterialTheme.typography.titleMedium,
+                text = "OrbisCam",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                textAlign = TextAlign.Center,
             )
-        }
-        FilledTonalButton(
-            onClick = onImport,
-            shape = PillShape,
-            modifier = Modifier
-                .padding(top = 12.dp)
-                .fillMaxWidth()
-                .height(54.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Image,
-                contentDescription = null,
-                modifier = Modifier.size(22.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = stringResource(R.string.entry_import),
-                style = MaterialTheme.typography.titleMedium,
+                text = "360° · Fotogrammetria · Calibrazione",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp, bottom = 28.dp),
             )
-        }
-        FilledTonalButton(
-            onClick = onPhotogrammetry,
-            shape = PillShape,
-            modifier = Modifier
-                .padding(top = 12.dp)
-                .fillMaxWidth()
-                .height(54.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.PhotoCamera,
-                contentDescription = null,
-                modifier = Modifier.size(22.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "Photogrammetry & Sensori",
-                style = MaterialTheme.typography.titleMedium,
-            )
-        }
-        FilledTonalButton(
-            onClick = onCalibration,
-            shape = PillShape,
-            modifier = Modifier
-                .padding(top = 12.dp)
-                .fillMaxWidth()
-                .height(54.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Settings,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "Calibrazione & Lenti",
-                style = MaterialTheme.typography.titleMedium,
-            )
-        }
-        // Experimental: the extra entries only show in debug builds. Release
-        // keeps Capture and Import until the walks are proven on device.
-        if (onHarnessTests != null) {
-            FilledTonalButton(
-                onClick = onHarnessTests,
+
+            // 1. Scatta Foto 360° (Google Maps JPEG GPano)
+            Button(
+                onClick = onCapture,
                 shape = PillShape,
                 modifier = Modifier
-                    .padding(top = 12.dp)
                     .fillMaxWidth()
-                    .height(54.dp),
+                    .height(62.dp),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.PhotoCamera,
                     contentDescription = null,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(24.dp),
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(12.dp))
                 Text(
-                    text = stringResource(R.string.entry_harness_tests),
+                    text = "Scatta Foto 360°",
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
-        }
-        if (onExtendedCapture != null) {
+
+            // 2. Visualizza Foto 360° (Galleria + Viewer + Importa)
             FilledTonalButton(
-                onClick = onExtendedCapture,
+                onClick = onViewer,
                 shape = PillShape,
                 modifier = Modifier
-                    .padding(top = 12.dp)
+                    .padding(top = 14.dp)
                     .fillMaxWidth()
-                    .height(54.dp),
+                    .height(62.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.PhotoCamera,
+                    imageVector = Icons.Outlined.PanoramaPhotosphere,
                     contentDescription = null,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(24.dp),
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(12.dp))
                 Text(
-                    text = stringResource(R.string.entry_extended_capture),
+                    text = "Visualizza Foto 360°",
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
-        }
+
+            // 3. Registra Video + Audio + Sensori + GPS
+            FilledTonalButton(
+                onClick = onPhotogrammetry,
+                shape = PillShape,
+                modifier = Modifier
+                    .padding(top = 14.dp)
+                    .fillMaxWidth()
+                    .height(62.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Videocam,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = "Registra Video + Sensori",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+
+            // 4. Calibrazione & Lenti (guida visiva scacchiera)
+            FilledTonalButton(
+                onClick = onCalibration,
+                shape = PillShape,
+                modifier = Modifier
+                    .padding(top = 14.dp)
+                    .fillMaxWidth()
+                    .height(62.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.GridOn,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = "Calibrazione & Lenti",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
         }
         IconButton(
             onClick = onOpenSettings,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .systemBarsPadding()
-                .padding(start = 8.dp, top = 32.dp)
-                .size(56.dp),
+                .padding(start = 10.dp, top = 12.dp)
+                .size(48.dp),
         ) {
             Icon(
-                imageVector = Icons.Filled.Settings,
+                imageVector = Icons.Outlined.Settings,
                 contentDescription = stringResource(R.string.settings_open),
-                modifier = Modifier.size(30.dp),
+                modifier = Modifier.size(26.dp),
             )
         }
     }

@@ -1,24 +1,97 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Fluid-knot brand mark: two gradient strokes, no shadow (vectors have none).
-     512 viewport so the artwork's own coordinates carry over; the knot sits
-     inside the adaptive-icon safe zone. -->
+<!-- OrbisCam adaptive icon foreground: crisp 360° spherical lens + orbital ring + 4 capture dots.
+     Scaled strictly inside the 108dp safe zone (viewport 108, center 54, radius <= 32). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="512"
-    android:viewportHeight="512">
+    android:viewportWidth="108"
+    android:viewportHeight="108">
 
+    <!-- Back half of tilted orbital ring -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="-18">
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M24,54 A30,13 0 0,1 84,54"
+            android:strokeLineCap="round"
+            android:strokeWidth="3.2">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:endX="84"
+                    android:endY="54"
+                    android:startColor="#FFE0654E"
+                    android:startX="24"
+                    android:startY="54"
+                    android:type="linear" />
+            </aapt:attr>
+        </path>
+    </group>
+
+    <!-- Central spherical lens orb -->
+    <path
+        android:pathData="M54,34 A20,20 0 1,0 54,74 A20,20 0 1,0 54,34 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="47"
+                android:centerY="46"
+                android:endColor="#FF0D2B42"
+                android:gradientRadius="26"
+                android:startColor="#FF5CD6FF"
+                android:type="radial" />
+        </aapt:attr>
+    </path>
+
+    <!-- Inner iris ring & dark pupil -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M156 180 C 220 120, 292 392, 356 332 C 400 290, 380 200, 310 200 C 240 200, 200 320, 156 332 Z"
-        android:strokeColor="@color/grad_knot_warm"
-        android:strokeLineCap="round"
-        android:strokeWidth="28" />
+        android:pathData="M54,43 A11,11 0 1,0 54,65 A11,11 0 1,0 54,43 Z"
+        android:strokeAlpha="0.78"
+        android:strokeColor="#FFA5F3FC"
+        android:strokeWidth="1.4" />
     <path
-        android:fillColor="#00000000"
-        android:pathData="M356 332 C 292 392, 220 120, 156 180 C 112 222, 132 312, 202 312 C 272 312, 312 192, 356 180 Z"
-        android:strokeAlpha="0.9"
-        android:strokeColor="@color/grad_knot_cool"
-        android:strokeLineCap="round"
-        android:strokeWidth="28" />
+        android:fillColor="#FF09131F"
+        android:pathData="M54,48 A6,6 0 1,0 54,60 A6,6 0 1,0 54,48 Z"
+        android:strokeColor="#FF38D39F"
+        android:strokeWidth="1.2" />
+
+    <!-- Specular highlight -->
+    <path
+        android:fillAlpha="0.72"
+        android:fillColor="#FFE0F2FE"
+        android:pathData="M43,44.5 A4.5,2.4 -30 1,0 50,41 A4.5,2.4 -30 1,0 43,44.5 Z" />
+
+    <!-- Front half of tilted orbital ring -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="-18">
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M24,54 A30,13 0 0,0 84,54"
+            android:strokeLineCap="round"
+            android:strokeWidth="3.4">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:endX="84"
+                    android:endY="54"
+                    android:startColor="#FFE0654E"
+                    android:startX="24"
+                    android:startY="54"
+                    android:type="linear">
+                    <item android:color="#FFE0654E" android:offset="0.0" />
+                    <item android:color="#FFF4B942" android:offset="0.52" />
+                    <item android:color="#FF38D39F" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+
+    <!-- 4 guided capture beacon dots -->
+    <path android:fillColor="#FF38D39F" android:pathData="M28,48 A2.7,2.7 0 1,0 28,53.4 A2.7,2.7 0 1,0 28,48 Z" />
+    <path android:fillColor="#FFE0654E" android:pathData="M80,54.6 A2.7,2.7 0 1,0 80,60 A2.7,2.7 0 1,0 80,54.6 Z" />
+    <path android:fillColor="#FFF4B942" android:pathData="M54,23.5 A2.3,2.3 0 1,0 54,28.1 A2.3,2.3 0 1,0 54,23.5 Z" />
+    <path android:fillColor="#FF38BDF8" android:pathData="M54,79.9 A2.3,2.3 0 1,0 54,84.5 A2.3,2.3 0 1,0 54,79.9 Z" />
 </vector>

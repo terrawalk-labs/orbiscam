@@ -68,6 +68,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
@@ -260,6 +262,7 @@ private const val SHOT_POSE_TOLERANCE_DEGREES = 0.4
 @Composable
 fun PhotoSphereCameraScreen(
     onSphereReady: (StitchedSphere, RestitchOffer?) -> Unit,
+    onBack: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -270,6 +273,7 @@ fun PhotoSphereCameraScreen(
     // Guided capture can take minutes of pointing the phone around the scene;
     // the system screen timeout must not cut in partway through.
     val rootView = LocalView.current
+    var showExitConfirm by remember { mutableStateOf(false) }
     DisposableEffect(rootView) {
         rootView.keepScreenOn = true
         onDispose {
@@ -1595,6 +1599,51 @@ fun PhotoSphereCameraScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(insets),
+                )
+            }
+
+            // Explicit Back button + hardware back handling so the user can always leave 360° capture cleanly.
+            val handleBack: () -> Unit = {
+                if (bufferedFrames.isEmpty()) {
+                    onBack()
+                } else {
+                    showExitConfirm = true
+                }
+            }
+            BackHandler(onBack = handleBack)
+            IconButton(
+                onClick = handleBack,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(insets)
+                    .padding(start = 12.dp, top = 12.dp)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(GlassSurface),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Indietro",
+                    tint = GlassContent,
+                )
+            }
+            if (showExitConfirm) {
+                AlertDialog(
+                    onDismissRequest = { showExitConfirm = false },
+                    title = { Text("Uscire dalla cattura 360°?") },
+                    text = { Text("Hai ${bufferedFrames.size} fotogrammi non ancora uniti. Uscendo verranno scartati.") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            showExitConfirm = false
+                            scope.launch {
+                                buffer.clear()
+                                onBack()
+                            }
+                        }) { Text("Esci e scarta") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showExitConfirm = false }) { Text("Continua") }
+                    },
                 )
             }
         }
