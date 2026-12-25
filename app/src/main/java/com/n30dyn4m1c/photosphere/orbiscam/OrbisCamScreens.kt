@@ -14,6 +14,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.core.CameraSelector
@@ -315,11 +316,29 @@ fun GalleryViewerScreen(
 // 2. Full-Screen Photogrammetry Video + Audio + Sensors Screen
 // ---------------------------------------------------------------------------
 
+private fun cameraSelectorForLens(lens: CameraLensInfo?): CameraSelector {
+    val targetId = when {
+        lens == null -> null
+        lens.isPhysicalSubCamera && !lens.parentLogicalId.isNullOrBlank() -> lens.parentLogicalId
+        lens.id.contains("@zoom_") -> lens.parentLogicalId ?: lens.id.substringBefore("@zoom_")
+        else -> lens.id
+    }
+    if (targetId.isNullOrBlank()) return CameraSelector.DEFAULT_BACK_CAMERA
+    return CameraSelector.Builder()
+        .addCameraFilter { infos ->
+            val match = infos.filter { info ->
+                runCatching { Camera2CameraInfo.from(info).cameraId == targetId }.getOrDefault(false)
+            }
+            match.ifEmpty { infos }
+        }
+        .build()
+}
+
 private val FIELD_CHECKLIST = listOf(
-    "ChArUco calibrata (una sola volta per lente)",
-    "AprilTag A4 fissati in piano e misurati",
+    "FOGLIO C0 calibrato (1 volta per lente)",
+    "FOGLI M00–M07 fissati in piano e misurati",
     "Gimbal livellato · 2 s fermo a inizio e fine",
-    "Inquadra i marker e dì a voce distanze/quote",
+    "Inquadra i fogli M e dì a voce le distanze",
 )
 
 @SuppressLint("MissingPermission", "UnsafeOptInUsageError")
@@ -386,10 +405,13 @@ fun PhotogrammetryScreen(
                 )
                 val cam = provider.bindToLifecycle(
                     lifecycleOwner,
-                    CameraSelector.DEFAULT_BACK_CAMERA,
+                    cameraSelectorForLens(selectedLens),
                     preview,
                     vc,
                 )
+                runCatching {
+                    cam.cameraControl.setZoomRatio(selectedLens?.targetZoomRatio ?: 1f)
+                }
                 if (disableEis) {
                     runCatching {
                         Camera2CameraControl.from(cam.cameraControl).setCaptureRequestOptions(
@@ -777,18 +799,18 @@ private data class CalibPose(
 )
 
 private val CALIB_POSES = listOf(
-    CalibPose("Frontale · centro", 0f, 0f, 0.56f, 0f, 0f, 0f, 0f, "Tieni parallelo al foglio (~45 cm)"),
-    CalibPose("Vicino · riempi", 0f, 0f, 0.78f, 0f, 0f, 0f, 0f, "Avvicinati finché riempie il reticolo"),
-    CalibPose("Alto a sinistra", -0.32f, -0.25f, 0.42f, 0f, 0f, 0f, -10f, "Sposta il foglio nell'angolo in alto SX"),
-    CalibPose("Alto a destra", 0.32f, -0.25f, 0.42f, 0f, 0f, 0f, 10f, "Sposta il foglio nell'angolo in alto DX"),
-    CalibPose("Basso a sinistra", -0.32f, 0.25f, 0.42f, 0f, 0f, 0f, -10f, "Sposta il foglio nell'angolo in basso SX"),
-    CalibPose("Basso a destra", 0.32f, 0.25f, 0.42f, 0f, 0f, 0f, 10f, "Sposta il foglio nell'angolo in basso DX"),
-    CalibPose("Inclina +25° SX", -0.06f, 0f, 0.58f, 0f, 28f, 0f, -26f, "Guarda il foglio di lato da sinistra"),
-    CalibPose("Inclina +25° DX", 0.06f, 0f, 0.58f, 0f, -28f, 0f, 26f, "Guarda il foglio di lato da destra"),
-    CalibPose("Inclina +25° ALTO", 0f, -0.06f, 0.58f, 28f, 0f, 0f, -24f, "Alza il telefono e guarda verso il basso"),
-    CalibPose("Inclina +25° BASSO", 0f, 0.06f, 0.58f, -28f, 0f, 0f, 24f, "Abbassa il telefono e guarda verso l'alto"),
+    CalibPose("Frontale · centro", 0f, 0f, 0.56f, 0f, 0f, 0f, 0f, "Prendi FOGLIO C0 · dritto davanti (~45 cm)"),
+    CalibPose("Vicino · riempi", 0f, 0f, 0.78f, 0f, 0f, 0f, 0f, "Avvicinati a FOGLIO C0 (~25 cm)"),
+    CalibPose("Alto a sinistra", -0.32f, -0.25f, 0.42f, 0f, 0f, 0f, -10f, "FOGLIO C0 in alto a sinistra"),
+    CalibPose("Alto a destra", 0.32f, -0.25f, 0.42f, 0f, 0f, 0f, 10f, "FOGLIO C0 in alto a destra"),
+    CalibPose("Basso a sinistra", -0.32f, 0.25f, 0.42f, 0f, 0f, 0f, -10f, "FOGLIO C0 in basso a sinistra"),
+    CalibPose("Basso a destra", 0.32f, 0.25f, 0.42f, 0f, 0f, 0f, 10f, "FOGLIO C0 in basso a destra"),
+    CalibPose("Inclina 25° SX", -0.06f, 0f, 0.58f, 0f, 28f, 0f, -26f, "Sposta il telefono di 25° a sinistra"),
+    CalibPose("Inclina 25° DX", 0.06f, 0f, 0.58f, 0f, -28f, 0f, 26f, "Sposta il telefono di 25° a destra"),
+    CalibPose("Inclina 25° ALTO", 0f, -0.06f, 0.58f, 28f, 0f, 0f, -24f, "Alza il telefono 25° guardando in basso"),
+    CalibPose("Inclina 25° BASSO", 0f, 0.06f, 0.58f, -28f, 0f, 0f, 24f, "Abbassa il telefono 25° guardando in alto"),
     CalibPose("Ruota 90°", 0f, 0f, 0.48f, 0f, 0f, 90f, 0f, "Ruota il telefono in verticale (90°)"),
-    CalibPose("Diagonale 40°", 0.04f, 0.03f, 0.52f, 16f, -18f, 38f, 20f, "Inclina leggermente in diagonale"),
+    CalibPose("Diagonale 40°", 0.04f, 0.03f, 0.52f, 16f, -18f, 38f, 20f, "Inclina FOGLIO C0 in diagonale"),
 )
 
 /**
@@ -953,12 +975,17 @@ fun CalibrationAndLensesScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val inventory = remember { CameraLensInventory.scan(context) }
     val backLenses = remember(inventory) { inventory.backLenses.ifEmpty { inventory.lenses } }
     var selectedLens by remember { mutableStateOf(backLenses.firstOrNull()) }
     var stepIndex by remember { mutableIntStateOf(0) }
-    val doneSteps = remember { mutableStateListOf<Boolean>().apply { repeat(CALIB_POSES.size) { add(false) } } }
+    val doneSteps = remember(selectedLens?.id) { mutableStateListOf<Boolean>().apply { repeat(CALIB_POSES.size) { add(false) } } }
+    val stepCorners = remember(selectedLens?.id) { mutableStateListOf<Int>().apply { repeat(CALIB_POSES.size) { add(0) } } }
+    var calibrating by remember { mutableStateOf(false) }
+    var lastCheckMsg by remember(selectedLens?.id) { mutableStateOf<String?>(null) }
+    var calibResultDialog by remember { mutableStateOf<CharucoCalibrationResult?>(null) }
     var showAnimGuide by remember { mutableStateOf(true) }
     var showLensesDialog by remember { mutableStateOf(false) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
@@ -976,12 +1003,26 @@ fun CalibrationAndLensesScreen(
             runCatching {
                 val provider = providerFuture.get()
                 provider.unbindAll()
-                val preview = Preview.Builder().build().also {
+                val previewBuilder = Preview.Builder()
+                Camera2Interop.Extender(previewBuilder)
+                    .setCaptureRequestOption(
+                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF,
+                    )
+                val preview = previewBuilder.build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
                 val ic = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()
-                provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, ic)
+                val cam = provider.bindToLifecycle(
+                    lifecycleOwner,
+                    cameraSelectorForLens(selectedLens),
+                    preview,
+                    ic,
+                )
+                runCatching { cam.cameraControl.setZoomRatio(selectedLens?.targetZoomRatio ?: 1f) }
                 imageCapture = ic
+            }.onFailure {
+                Toast.makeText(context, "Errore lente ${selectedLens?.id}: ${it.message}", Toast.LENGTH_SHORT).show()
             }
         }, ContextCompat.getMainExecutor(context))
     }
@@ -1110,10 +1151,37 @@ fun CalibrationAndLensesScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            val validCount = doneSteps.count { it }
+            if (validCount >= 6 || calibrating) {
+                Button(
+                    onClick = {
+                        if (calibrating) return@Button
+                        val lens = selectedLens
+                        val lid = lens?.id ?: "0"
+                        val lrole = lens?.role?.label ?: "Main Wide"
+                        calibrating = true
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                CharucoCalibrator.calibrateDirectory(calibDir, lid, lrole)
+                            }
+                            if (res.ok) {
+                                OrbisCamPrefs.saveLensCalibrationJson(context, lid, res.json)
+                            }
+                            calibrating = false
+                            calibResultDialog = res
+                        }
+                    },
+                    enabled = !calibrating,
+                    shape = PillShape,
+                ) {
+                    Text(if (calibrating) "Calibrazione OpenCV…" else "Calibra lente (OpenCV · $validCount scatti)")
+                }
+            }
+
             Text(
-                text = pose.hint,
+                text = lastCheckMsg ?: pose.hint,
                 color = GlassContent,
                 style = MaterialTheme.typography.bodySmall,
                 textAlign = TextAlign.Center,
@@ -1129,7 +1197,10 @@ fun CalibrationAndLensesScreen(
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
                 IconButton(
-                    onClick = { stepIndex = (stepIndex - 1 + CALIB_POSES.size) % CALIB_POSES.size },
+                    onClick = {
+                        lastCheckMsg = null
+                        stepIndex = (stepIndex - 1 + CALIB_POSES.size) % CALIB_POSES.size
+                    },
                     modifier = Modifier
                         .size(50.dp)
                         .clip(CircleShape)
@@ -1147,23 +1218,38 @@ fun CalibrationAndLensesScreen(
                         .border(4.dp, Color.White, CircleShape)
                         .clickable {
                             val ic = imageCapture ?: return@clickable
-                            val outFile = File(calibDir, "calib_%02d.jpg".format(stepIndex + 1))
+                            val capturedStep = stepIndex
+                            val outFile = File(calibDir, "calib_%02d.jpg".format(capturedStep + 1))
                             val opts = ImageCapture.OutputFileOptions.Builder(outFile).build()
                             ic.takePicture(
                                 opts,
                                 ContextCompat.getMainExecutor(context),
                                 object : ImageCapture.OnImageSavedCallback {
                                     override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                                        doneSteps[stepIndex] = true
-                                        val meta = JSONObject().apply {
-                                            put("lens_id", selectedLens?.id ?: "0")
-                                            put("lens_role", selectedLens?.role?.label ?: "Main")
-                                            put("board", "charuco_10x7_25mm_4x4_50_19mm")
-                                            put("shots_done", doneSteps.count { it })
+                                        scope.launch {
+                                            val check = withContext(Dispatchers.IO) {
+                                                CharucoCalibrator.detectInFile(outFile)
+                                            }
+                                            stepCorners[capturedStep] = check.cornersDetected
+                                            doneSteps[capturedStep] = check.ok
+                                            lastCheckMsg = if (check.ok) "✓ ${check.message}" else "⚠ ${check.message}"
+                                            val meta = JSONObject().apply {
+                                                put("lens_id", selectedLens?.id ?: "0")
+                                                put("lens_role", selectedLens?.role?.label ?: "Main")
+                                                put("board", "charuco_10x7_25mm_4x4_50_19mm")
+                                                put("shots_done", doneSteps.count { it })
+                                                put("last_corners", check.cornersDetected)
+                                            }
+                                            runCatching { File(calibDir, "calib_meta.json").writeText(meta.toString(2)) }
+                                            Toast.makeText(
+                                                context,
+                                                if (check.ok) "OK · ${check.message}" else "Ripeti: ${check.message}",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                            if (check.ok && capturedStep < CALIB_POSES.size - 1) {
+                                                stepIndex = capturedStep + 1
+                                            }
                                         }
-                                        runCatching { File(calibDir, "calib_meta.json").writeText(meta.toString(2)) }
-                                        Toast.makeText(context, "Salvata ${outFile.name}", Toast.LENGTH_SHORT).show()
-                                        if (stepIndex < CALIB_POSES.size - 1) stepIndex++
                                     }
                                     override fun onError(exc: ImageCaptureException) {
                                         Toast.makeText(context, "Errore: ${exc.message}", Toast.LENGTH_SHORT).show()
@@ -1181,7 +1267,10 @@ fun CalibrationAndLensesScreen(
                 }
 
                 IconButton(
-                    onClick = { stepIndex = (stepIndex + 1) % CALIB_POSES.size },
+                    onClick = {
+                        lastCheckMsg = null
+                        stepIndex = (stepIndex + 1) % CALIB_POSES.size
+                    },
                     modifier = Modifier
                         .size(50.dp)
                         .clip(CircleShape)
@@ -1193,20 +1282,53 @@ fun CalibrationAndLensesScreen(
         }
     }
 
+    calibResultDialog?.let { res ->
+        AlertDialog(
+            onDismissRequest = { calibResultDialog = null },
+            icon = { Icon(Icons.Outlined.CheckCircle, contentDescription = null) },
+            title = { Text(if (res.ok) "Calibrazione salvata" else "Calibrazione non riuscita") },
+            text = {
+                Text(
+                    text = res.message + if (res.ok) "\n\nIl profilo verrà allegato automaticamente al session_meta.json di ogni registrazione con questa lente." else "",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { calibResultDialog = null }) { Text("OK") }
+            },
+        )
+    }
+
     if (showLensesDialog) {
         AlertDialog(
             onDismissRequest = { showLensesDialog = false },
             icon = { Icon(Icons.Outlined.Camera, contentDescription = null) },
-            title = { Text("Lenti & stato calibrazione") },
+            title = { Text("Scegli lente da calibrare") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     inventory.lenses.forEach { l ->
                         val cal = OrbisCamPrefs.hasLensCalibration(context, l.id)
-                        Text(
-                            text = "• ID ${l.id} (${l.facing}) ${l.role.label} · ${l.eq35mm?.let { "${it}mm" } ?: "?"} · ${if (cal) "CALIBRATA" else "da calibrare"}",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                        )
+                        val isSel = l.id == selectedLens?.id
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSel) Color(0x3338D39F) else Color.Transparent)
+                                .clickable {
+                                    selectedLens = l
+                                    stepIndex = 0
+                                    lastCheckMsg = null
+                                    showLensesDialog = false
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${if (isSel) "● " else "• "}ID ${l.id} (${l.facing}) ${l.role.label} · ${l.eq35mm?.let { "${it}mm" } ?: "?"} · ${if (cal) "CAL" else "da calibrare"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(

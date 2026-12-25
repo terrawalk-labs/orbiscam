@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Generate exact-millimetre A4 printable calibration (ChArUco) & AprilTag kit (300 DPI PDF + PNG).
+
+Canonical kit shared by OrbisCam (on-device OpenCV calibration) and TerraWalk Labs
+pipelines (e.g. unical-walk/pipeline/03_calibrate_camera.py & 04_detect_apriltags.py).
+
+Default outputs to: calibration/print_kit_a4/ (override with --out <dir>)
+  - A4_00_charuco_9x6_25mm.pdf / .png          (A4 Landscape 297x210 mm, 10x7 = 9x6 inner corners, 25 mm sq, 19 mm DICT_4X4_50 markers)
+  - A4_01_apriltag_id00.pdf / .png ... id07    (A4 Portrait, 160 mm tag36h11)
+  - A4_orbiscam_print_kit_ALL.pdf              (combined 9-page PDF ready to print at 100% scale!)
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+ROOT = Path(__file__).resolve().parent
+DEFAULT_OUT_DIR = ROOT / "print_kit_a4"
+DPI = 300
+MM_TO_PX = DPI / 25.4
+
+
+def mm(val: float) -> int:
+    return int(round(val * MM_TO_PX))
+
+
+def load_font(size_pt: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    candidates = (
+        [
+            "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+            "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+        ]
+        if bold
+        else [
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
+            "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+        ]
+    )
+    for c in candidates:
+        if Path(c).is_file():
+            return ImageFont.truetype(c, size=int(round(size_pt * DPI / 72.0)))
+    return ImageFont.load_default()
+
+
+def draw_scale_bar(draw: ImageDraw.ImageDraw, x_mm: float, y_mm: float, font) -> None:
+    x0 = mm(x_mm)
+    x1 = mm(x_mm + 50.0)
+    y = mm(y_mm)
+    draw.line([(x0, y), (x1, y)], fill=(0, 0, 0), width=max(4, mm(0.8)))
+    for tick_mm in (0, 10, 20, 30, 40, 50):
+        tx = mm(x_mm + tick_mm)
+        th = mm(3.2 if tick_mm in (0, 50) else 2.0)
+        draw.line([(tx, y - th), (tx, y + th)], fill=(0, 0, 0), width=max(3, mm(0.5)))
+    draw.text((x1 + mm(4), y - mm(2.8)), "50 mm — controlla col righello", fill=(30, 30, 30), font=font)
+
+
+def generate_charuco_a4(
+    out_dir: Path,
+    sq_x: int = 10,
+    sq_y: int = 7,
+    square_mm: float = 25.0,
+    marker_mm: float = 19.0,
+) -> Image.Image:
+    # A4 Landscape: 297 x 210 mm
+    page_w_mm, page_h_mm = 297.0, 210.0
+    board_w_mm = sq_x * square_mm
+    board_h_mm = sq_y * square_mm
+    ox_mm = (page_w_mm - board_w_mm) / 2.0
+    oy_mm = 13.0
+
+    im = Image.new("RGB", (mm(page_w_mm), mm(page_h_mm)), (255, 255, 255))
+    draw = ImageDraw.Draw(im)
+    f_title = load_font(11, bold=True)
+    f_small = load_font(9, bold=False)
+
+    aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    board = cv2.aruco.CharucoBoard(
+        (sq_x, sq_y),
+        square_mm / 1000.0,
+        marker_mm / 1000.0,
+        aruco_dict,
+    )
+    board_img = board.generateImage((mm(board_w_mm), mm(board_h_mm)), marginSize=0, borderBits=1)
+    board_pil = Image.fromarray(board_img).convert("RGB")
+
+    draw.rectangle(
+        [mm(ox_mm - 2), mm(oy_mm - 2), mm(ox_mm + board_w_mm + 2), mm(oy_mm + board_h_mm + 2)],
+        outline=(180, 180, 180),
+        width=max(2, mm(0.25)),
+    )
+    im.paste(board_pil, (mm(ox_mm), mm(oy_mm)))
+
+    draw.text(
+        (mm(ox_mm), mm(oy_mm + board_h_mm + 5.5)),
+        f"FOGLIO C0 · CALIBRAZIONE CAMERA · ChArUco {sq_x}×{sq_y} ({sq_x - 1}×{sq_y - 1} angoli) · {square_mm:.0f} mm · marker 4x4_50 {marker_mm:.0f} mm · STAMPA 100%",
+        fill=(0, 0, 0),
+        font=f_title,
+    )
+    draw_scale_bar(draw, ox_mm, oy_mm + board_h_mm + 14.5, f_small)
+
+    im.save(out_dir / "A4_00_charuco_9x6_25mm.png", dpi=(DPI, DPI))
+    im.save(out_dir / "A4_00_charuco_9x6_25mm.pdf", "PDF", resolution=DPI)
+    return im
+
+
+def generate_apriltag_a4(out_dir: Path, tag_id: int, tag_mm: float = 160.0) -> Image.Image:
+    # A4 Portrait: 210 x 297 mm
+    page_w_mm, page_h_mm = 210.0, 297.0
+    im = Image.new("RGB", (mm(page_w_mm), mm(page_h_mm)), (255, 255, 255))
+    draw = ImageDraw.Draw(im)
+
+    f_title = load_font(18, bold=True)
+    f_sub = load_font(11, bold=False)
+    f_small = load_font(9, bold=False)
+
+    aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_APRILTAG_36h11)
+    tag_px = mm(tag_mm)
+    raw = np.zeros((tag_px, tag_px), dtype=np.uint8)
+    cv2.aruco.generateImageMarker(aruco_dict, tag_id, tag_px, raw, 1)
+    tag_img = Image.fromarray(raw).convert("RGB")
+
+    ox_mm = (page_w_mm - tag_mm) / 2.0
+    oy_mm = 48.0
+
+    draw.rectangle(
+        [mm(ox_mm - 12), mm(oy_mm - 12), mm(ox_mm + tag_mm + 12), mm(oy_mm + tag_mm + 12)],
+        outline=(190, 190, 190),
+        width=max(2, mm(0.3)),
+    )
+    im.paste(tag_img, (mm(ox_mm), mm(oy_mm)))
+
+    draw.text((mm(25), mm(18)), f"FOGLIO M{tag_id:02d}  ·  APRILTAG tag36h11 (ID {tag_id:02d})", fill=(0, 0, 0), font=f_title)
+    draw.text((mm(25), mm(28)), f"Lato quadrato nero esterno: {tag_mm:.0f} mm (0.160 m) — STAMPA AL 100%", fill=(60, 60, 60), font=f_sub)
+
+    draw.text((mm(25), mm(oy_mm + tag_mm + 24)), "Istruzioni rapide sul campo:", fill=(0, 0, 0), font=load_font(11, bold=True))
+    draw.text((mm(25), mm(oy_mm + tag_mm + 32)), "1. Incolla su cartoncino rigido o fissa in piano (no pieghe / no riflessi).", fill=(40, 40, 40), font=f_sub)
+    draw.text((mm(25), mm(oy_mm + tag_mm + 39)), "2. Piazza almeno 2 tag per zona.", fill=(40, 40, 40), font=f_sub)
+    draw.text((mm(25), mm(oy_mm + tag_mm + 46)), "3. Misura col metro/laser la distanza tra i centri e dilla a voce nel video.", fill=(40, 40, 40), font=f_sub)
+    draw_scale_bar(draw, 25.0, oy_mm + tag_mm + 60, f_small)
+
+    stem = f"A4_{tag_id + 1:02d}_apriltag_id{tag_id:02d}"
+    im.save(out_dir / f"{stem}.png", dpi=(DPI, DPI))
+    im.save(out_dir / f"{stem}.pdf", "PDF", resolution=DPI)
+    return im
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--out", type=Path, default=DEFAULT_OUT_DIR, help="Output folder for generated A4 PDF/PNG sheets")
+    ap.add_argument("--tags", type=int, default=8, help="Number of AprilTag IDs (0..tags-1)")
+    args = ap.parse_args()
+
+    out_dir: Path = args.out
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    pages: list[Image.Image] = []
+    pages.append(generate_charuco_a4(out_dir, sq_x=10, sq_y=7, square_mm=25.0, marker_mm=19.0))
+    for tid in range(max(0, args.tags)):
+        pages.append(generate_apriltag_a4(out_dir, tid, tag_mm=160.0))
+
+    combined = out_dir / "A4_orbiscam_print_kit_ALL.pdf"
+    pages[0].save(combined, "PDF", resolution=DPI, save_all=True, append_images=pages[1:])
+    print(f"[orbiscam-print-kit] Generated {len(pages)} A4 sheets @ {DPI} DPI -> {out_dir}")
+    print(f"[orbiscam-print-kit] Combined PDF: {combined} ({combined.stat().st_size / 1024:.0f} KB)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

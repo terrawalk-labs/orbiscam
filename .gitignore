@@ -143,3 +143,6 @@ tools/offline_stitch/all_38_exif/
 tools/offline_stitch/session_*/
 
 .directory
+node_modules/
+dist/
+

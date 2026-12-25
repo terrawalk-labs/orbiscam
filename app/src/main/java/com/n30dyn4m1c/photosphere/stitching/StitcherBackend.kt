@@ -30,59 +30,16 @@ object StitcherBackend {
      * Gets the currently selected stitcher backend from preferences.
      * Returns KOTLIN in release builds or if preference is not set.
      */
-    fun getSelectedBackend(context: Context): Backend {
-        if (!BuildConfig.DEBUG) {
-            return Backend.KOTLIN
-        }
-        
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val useCpp = prefs.getBoolean(PREFS_KEY, false)
-        
-        return if (useCpp) {
-            Backend.CPP_OPENCV
-        } else {
-            Backend.KOTLIN
-        }
-    }
-    
-    /**
-     * Checks if C++ OpenCV stitcher is selected (doesn't verify availability).
-     * Use OpenCv360Stitcher.isAvailable() separately to check native library.
-     */
-    fun isCppStitcherSelected(context: Context): Boolean {
-        return getSelectedBackend(context) == Backend.CPP_OPENCV
-    }
-    
-    /**
-     * Sets the stitcher backend preference.
-     */
-    /** Debug-only "Crisp Pixel Pick" seam option. Always false in release. */
-    fun isCrispPixelPick(context: Context): Boolean {
-        if (!BuildConfig.DEBUG) return false
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(CRISP_KEY, false)
-    }
+    fun getSelectedBackend(context: Context): Backend = Backend.KOTLIN
 
-    fun setCrispPixelPick(context: Context, enabled: Boolean) {
-        if (!BuildConfig.DEBUG) return
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit().putBoolean(CRISP_KEY, enabled).apply()
-    }
+    fun isCppStitcherSelected(context: Context): Boolean = false
 
-    fun setBackend(context: Context, backend: Backend) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(PREFS_KEY, backend == Backend.CPP_OPENCV)
-            .apply()
-    }
-    
-    /**
-     * Gets a human-readable description of the current backend.
-     */
-    fun getBackendDescription(context: Context): String {
-        return when (getSelectedBackend(context)) {
-            Backend.KOTLIN -> "Kotlin (OpenCV Java) - Sensor-guided capture with Java stitching"
-            Backend.CPP_OPENCV -> "C++ OpenCV - Native pipeline (spherical warp, multiband blend, bundle adjustment)"
-        }
-    }
+    fun isCrispPixelPick(context: Context): Boolean = false
+
+    fun setCrispPixelPick(context: Context, enabled: Boolean) = Unit
+
+    fun setBackend(context: Context, backend: Backend) = Unit
+
+    fun getBackendDescription(context: Context): String =
+        "Kotlin (OpenCV Java) - Sensor-guided capture with multiband blending"
 }

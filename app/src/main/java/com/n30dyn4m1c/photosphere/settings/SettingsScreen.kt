@@ -21,15 +21,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Security
@@ -50,7 +47,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,8 +65,6 @@ import com.n30dyn4m1c.photosphere.camera.DebugTargetPlans
 import com.n30dyn4m1c.photosphere.diagnostics.LagTracker
 import com.n30dyn4m1c.photosphere.diagnostics.Report
 import com.n30dyn4m1c.photosphere.orbiscam.OrbisCamPrefs
-import com.n30dyn4m1c.photosphere.stitching.StitcherBackend
-import com.n30dyn4m1c.photosphere.ui.theme.MaterialYou
 import com.n30dyn4m1c.photosphere.ui.theme.PillShape
 import com.n30dyn4m1c.photosphere.util.Logging
 import kotlinx.coroutines.Dispatchers
@@ -91,25 +85,15 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
 
     var infoDialog by remember { mutableStateOf<SettingInfo?>(null) }
-    var materialYou by remember { mutableStateOf(MaterialYou.isEnabled) }
     var stripExif by remember { mutableStateOf(OrbisCamPrefs.isStripPersonalExif(context)) }
     var disableEis by remember { mutableStateOf(OrbisCamPrefs.isDisableEis(context)) }
     var recordAudio by remember { mutableStateOf(OrbisCamPrefs.isRecordAudio(context)) }
     var showAdvanced by remember { mutableStateOf(OrbisCamPrefs.isShowDevOptions(context)) }
 
     var selectedPlan by remember { mutableStateOf(DebugTargetPlans.getSavedType(context)) }
-    var crispPixel by remember { mutableStateOf(StitcherBackend.isCrispPixelPick(context)) }
-    var useCppStitcher by remember {
-        mutableStateOf(
-            context.getSharedPreferences("debug_prefs", Context.MODE_PRIVATE)
-                .getBoolean("use_cpp_stitcher", false)
-        )
-    }
     var busyReport by remember { mutableStateOf(false) }
     var pendingReport by remember { mutableStateOf<File?>(null) }
-    var lagSummary by remember { mutableStateOf(LagTracker.summary()) }
-
-    LaunchedEffect(materialYou) { lagSummary = LagTracker.summary() }
+    val lagSummary = remember(showAdvanced) { LagTracker.summary() }
 
     val saveReport = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain"),
@@ -183,14 +167,11 @@ fun SettingsScreen(
             )
             TextButton(onClick = {
                 OrbisCamPrefs.resetAllDefaults(context)
-                materialYou = false
                 stripExif = OrbisCamPrefs.DEFAULT_STRIP_EXIF
                 disableEis = OrbisCamPrefs.DEFAULT_DISABLE_EIS
                 recordAudio = OrbisCamPrefs.DEFAULT_RECORD_AUDIO
                 showAdvanced = OrbisCamPrefs.DEFAULT_DEV_OPTIONS
                 selectedPlan = DebugTargetPlans.Type.FULL_SPHERE
-                crispPixel = false
-                useCppStitcher = false
                 Toast.makeText(context, "Predefiniti ripristinati", Toast.LENGTH_SHORT).show()
             }) {
                 Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -199,27 +180,9 @@ fun SettingsScreen(
             }
         }
 
-        // Core toggles (no subtitles — clean icon + label + info button + switch)
+        // Core toggles (fixed neutral dark theme for consistent photo perception)
         Card(shape = RoundedCornerShape(16.dp)) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                if (MaterialYou.isSupported) {
-                    SettingToggleRow(
-                        icon = Icons.Outlined.Palette,
-                        label = "Material You",
-                        checked = materialYou,
-                        onCheckedChange = {
-                            materialYou = it
-                            MaterialYou.setEnabled(context, it)
-                        },
-                        onInfo = {
-                            infoDialog = SettingInfo(
-                                "Material You",
-                                "Usa i colori dello sfondo Android per pulsanti e accenti.\n\n• OFF (consigliato): tema scuro neutro che non altera la percezione della foto.\n• ON: adatta automaticamente la palette al wallpaper."
-                            )
-                        },
-                    )
-                    HorizontalDivider()
-                }
                 SettingToggleRow(
                     icon = Icons.Outlined.Security,
                     label = "Rimuovi metadati personali",
@@ -371,39 +334,6 @@ fun SettingsScreen(
                     }
 
                     HorizontalDivider()
-                    SettingToggleRow(
-                        icon = Icons.Outlined.Memory,
-                        label = "Stitcher C++ OpenCV",
-                        checked = useCppStitcher,
-                        onCheckedChange = {
-                            useCppStitcher = it
-                            context.getSharedPreferences("debug_prefs", Context.MODE_PRIVATE)
-                                .edit().putBoolean("use_cpp_stitcher", it).apply()
-                        },
-                        onInfo = {
-                            infoDialog = SettingInfo(
-                                "Stitcher C++ OpenCV",
-                                "• OFF (predefinito): usa lo stitcher Kotlin + OpenCV Java, affidabile su tutti i telefoni.\n• ON: prova la pipeline nativa C++ (richiede libreria nativa compilata)."
-                            )
-                        },
-                    )
-                    SettingToggleRow(
-                        icon = Icons.Outlined.BugReport,
-                        label = "Crisp Pixel Pick",
-                        checked = crispPixel,
-                        onCheckedChange = {
-                            crispPixel = it
-                            StitcherBackend.setCrispPixelPick(context, it)
-                        },
-                        onInfo = {
-                            infoDialog = SettingInfo(
-                                "Crisp Pixel Pick",
-                                "Modalità di debug: assegna ogni pixel a un solo fotogramma senza blending.\n\n• OFF (predefinito): fusione morbida multibanda per risultati naturali.\n• ON: utile solo per diagnosticare disallineamenti tra scatti."
-                            )
-                        },
-                    )
-
-                    HorizontalDivider()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -446,14 +376,11 @@ fun SettingsScreen(
         OutlinedButton(
             onClick = {
                 OrbisCamPrefs.resetAllDefaults(context)
-                materialYou = false
                 stripExif = OrbisCamPrefs.DEFAULT_STRIP_EXIF
                 disableEis = OrbisCamPrefs.DEFAULT_DISABLE_EIS
                 recordAudio = OrbisCamPrefs.DEFAULT_RECORD_AUDIO
                 showAdvanced = OrbisCamPrefs.DEFAULT_DEV_OPTIONS
                 selectedPlan = DebugTargetPlans.Type.FULL_SPHERE
-                crispPixel = false
-                useCppStitcher = false
                 Toast.makeText(context, "Tutti i predefiniti ripristinati", Toast.LENGTH_SHORT).show()
             },
             shape = PillShape,
