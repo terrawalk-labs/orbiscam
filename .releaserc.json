@@ -7,7 +7,7 @@
     [
       "@semantic-release/exec",
       {
-        "prepareCmd": "node scripts/bump_version.mjs ${nextRelease.version} && mkdir -p dist && ./gradlew :app:assembleDebug -PonlyAbi=arm64-v8a && cp app/build/outputs/apk/debug/*arm64-v8a*.apk dist/OrbisCam-v${nextRelease.version}-debug-arm64.apk && if [ -n \"${KEYSTORE_PATH:-}\" ]; then ./gradlew :app:assembleRelease -PonlyAbi=arm64-v8a -PkeystorePath=\"$KEYSTORE_PATH\" -PkeystorePassword=\"$KEYSTORE_PASSWORD\" -PkeyAlias=\"$KEY_ALIAS\" -PkeyPassword=\"$KEY_PASSWORD\" && cp app/build/outputs/apk/release/*arm64-v8a*.apk dist/OrbisCam-v${nextRelease.version}-release-arm64.apk; fi"
+        "prepareCmd": "bash scripts/prepare_release.sh ${nextRelease.version}"
       }
     ],
     [
