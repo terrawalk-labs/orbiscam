@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OrbisCam</string>
+
+    <string name="permission_camera_title">Camera access needed</string>
+    <string name="permission_camera_rationale">Photo Sphere stitches a 360° panorama from frames it captures as you pan the device, so it needs access to the camera.</string>
+    <string name="permission_camera_denied_permanently">Camera access is turned off for this app. Enable it in Settings to capture a sphere.</string>
+    <string name="permission_grant">Grant access</string>
+    <string name="permission_open_settings">Open settings</string>
+
+    <string name="capture_starting">Starting camera…</string>
+    <string name="capture_failed">Capture failed: %1$s</string>
+
+    <!-- Samsung-only high-resolution test (Settings). -->
+    <string name="samsung_highres_title">Samsung full-sensor still</string>
+    <string name="samsung_highres_note">Probes the biggest high-resolution JPEG size this Samsung exposes and captures one full-sensor still with it. Takes seconds and needs no preview.</string>
+    <string name="samsung_highres_probe">Probed: %1$s on camera %2$s</string>
+    <string name="samsung_highres_capture">Capture full-res still</string>
+    <string name="samsung_highres_working">Capturing…</string>
+    <string name="samsung_highres_saved">Saved %1$s (%2$s)</string>
+    <string name="samsung_highres_failed">Full-res capture failed: %1$s</string>
+    <string name="samsung_ultrawide_label">Prefer ultrawide lens</string>
+    <string name="samsung_ultrawide_note">Shoot spheres on the widest back lens instead of the main one. Applies to the next capture.</string>
+    <string name="capture_camera_unavailable">Camera unavailable</string>
+    <string name="capture_camera_retry">Try again</string>
+    <string name="capture_camera_lost">The camera was taken by another app or stopped. Close other camera apps, then try again — your frames are kept.</string>
+
+    <!-- Guided capture HUD. -->
+    <string name="capture_scope_sphere">Sphere</string>
+    <string name="capture_scope_ring">Horizon ring</string>
+    <!-- Counted strings are plurals so translations can be correct in every
+         language; see the issue on English-only strings. -->
+    <plurals name="capture_progress_frames">
+        <item quantity="one">frame</item>
+        <item quantity="other">frames</item>
+    </plurals>
+    <!-- Spoken by a screen reader in place of the progress pill's separate numbers. -->
+    <plurals name="capture_progress_description">
+        <item quantity="one">%1$d of %2$d frame captured</item>
+        <item quantity="other">%1$d of %2$d frames captured</item>
+    </plurals>
+    <plurals name="capture_rings">
+        <item quantity="one">%1$d of %2$d band</item>
+        <item quantity="other">%1$d of %2$d bands</item>
+    </plurals>
+    <string name="capture_lock_focusing">Focusing…</string>
+    <string name="capture_lock_locked">Focus locked · AE &amp; WB locked</string>
+    <string name="capture_lock_hint">Tap the viewfinder to focus</string>
+    <string name="capture_lock_fixed">Fixed-focus lens</string>
+    <string name="exposure_brightness">Brightness</string>
+    <string name="exposure_ev_value">EV %+d</string>
+    <string name="exposure_lock">Lock exposure</string>
+    <string name="exposure_unlock">Unlock exposure</string>
+    <string name="capture_save_frames">Save %1$d frames</string>
+    <string name="capture_save_frames_title">Save all frames?</string>
+    <string name="capture_save_frames_message">Save all %1$d captured frames to the gallery? They stay as separate photos, attitude data included.</string>
+    <string name="capture_save_frames_confirm">Save</string>
+    <string name="capture_save_frames_cancel">Cancel</string>
+    <string name="capture_frames_saved">Saved %1$d frames to the gallery</string>
+    <string name="capture_frames_save_failed">Couldn\'t save frames: %1$s</string>
+
+    <!-- Entry choice: capture with the camera or stitch imported photos. -->
+    <string name="entry_title">Make a 360° photo</string>
+    <string name="entry_capture">Capture with camera</string>
+    <string name="entry_import">Import photos</string>
+    <string name="entry_extended_capture">Extended capture</string>
+    <string name="entry_harness_tests">Capture and do harness tests</string>
+    <string name="orbit_finish">Done</string>
+    <string name="orbit_tap_subject">Tap the subject, then walk around it</string>
+    <string name="orbit_subject_locked">Subject locked</string>
+    <string name="orbit_confirm">Confirm</string>
+
+    <!-- Photo import: stitch pictures already on the device. -->
+    <string name="import_title">Import photos</string>
+    <string name="import_body">Choose photos from your gallery — an ordered left-to-right series works best. Photos this app saved reuse the exact angles they were shot at.</string>
+    <string name="import_choose">Choose photos</string>
+    <string name="import_change">Choose different</string>
+    <string name="import_ready">%1$d photos ready (%2$s)</string>
+    <string name="import_poses_stamped">shot angles reused</string>
+    <string name="import_poses_ring">evenly spaced</string>
+    <string name="import_stitch">Stitch %1$d photos</string>
+    <string name="import_back">Back</string>
+    <string name="import_failed">Import failed: %1$s</string>
+    <string name="import_need_more">Pick at least two photos.</string>
+    <string name="capture_hint_search">Move the reticle onto the marker</string>
+    <string name="capture_hint_hold">Hold still…</string>
+    <string name="capture_hint_ring_done">Band %1$d of %2$d covered — stitch now, or keep going</string>
+
+    <!-- Non-visual guidance: sound and haptics so capture can be driven without
+         sight. English-only for now, like the rest of the strings. -->
+    <string name="guidance_toggle_show">Sound guidance</string>
+    <string name="guidance_toggle_hide">Mute guidance</string>
+    <string name="guidance_target">Next: %1$s</string>
+    <string name="guidance_above">above you</string>
+    <string name="guidance_below">below you</string>
+    <string name="guidance_left">to your left</string>
+    <string name="guidance_right">to your right</string>
+    <string name="guidance_behind">behind you</string>
+    <string name="capture_waiting_for_orientation">Finding your bearing…</string>
+    <string name="capture_low_accuracy">Compass roughly calibrated — a figure eight will sharpen it</string>
+    <string name="capture_accuracy_blocked">Compass unreliable — wave the phone in a figure eight</string>
+    <string name="capture_orientation_unavailable">This device has no rotation vector sensor, so guided capture is unavailable.</string>
+    <string name="capture_sphere_complete">Sphere complete</string>
+    <string name="capture_restart">Start a new sphere</string>
+    <string name="capture_undo">Undo last shot</string>
+    <string name="capture_finish_stitch">Finish &amp; stitch</string>
+
+    <!-- Stitching. -->
+    <string name="stitch_title">Building your sphere</string>
+    <string name="stitch_stage_preparing">Getting ready…</string>
+    <string name="stitch_stage_reading">Reading frames (%1$d / %2$d)</string>
+    <string name="stitch_stage_refining">Aligning frames (%1$d / %2$d)</string>
+    <string name="stitch_stage_seaming">Carving seams…</string>
+    <string name="stitch_stage_stitching">Blending frames…</string>
+    <string name="stitch_stage_projecting">Shaping the equirectangular image…</string>
+    <string name="stitch_cancel">Cancel</string>
+    <string name="stitch_failed">Stitch failed. %1$s</string>
+    <string name="stitch_error_need_more_images">Too little of the scene was captured. Take at least three frames on neighbouring markers and try again.</string>
+    <string name="stitch_error_alignment">The frames don\'t line up. Turn the phone on the spot rather than walking around, and avoid blank walls or open sky.</string>
+    <string name="stitch_error_camera_estimation">The frames couldn\'t be resolved into one camera view. Try capturing the sphere again.</string>
+    <string name="stitch_error_opencv_unavailable">Stitching is unavailable on this device — the OpenCV library did not load.</string>
+    <string name="stitch_error_unreadable_input">A captured frame could not be read. Start a new sphere.</string>
+    <string name="stitch_error_out_of_memory">Ran out of memory. Close other apps and try again with fewer frames.</string>
+    <string name="stitch_error_unknown">Something went wrong (code %1$d).</string>
+    <string name="stitch_error_write_failed">The sphere couldn\'t be written to storage. Free up some space and try again.</string>
+
+    <!-- Result preview: what happens to a finished sphere. -->
+    <string name="result_title">Your 360° photo</string>
+    <string name="result_badge">360°</string>
+    <string name="result_dimensions">%1$d × %2$d · equirectangular</string>
+    <string name="result_debug_colors">DEBUG COLORS — placement check only, not a photo</string>
+    <string name="result_preview_description">Preview of the stitched 360° photo, flattened</string>
+    <string name="result_view_flat">Flat</string>
+    <string name="result_view_panorama">Panorama</string>
+    <string name="result_view_panorama_description">Pannable preview of the stitched 360° photo — drag to look around, pinch to zoom</string>
+    <string name="result_fullscreen">View fullscreen</string>
+    <string name="result_close">Close</string>
+    <string name="result_export_in_progress">Still saving — wait for it to finish</string>
+    <string name="result_preview_failed">The preview couldn\'t be shown, but the photo is intact — export or share it to check.</string>
+    <string name="result_export">Export to gallery</string>
+    <string name="result_exporting">Saving…</string>
+    <string name="result_exported">Saved to gallery</string>
+    <string name="result_export_success">Saved to %1$s</string>
+    <string name="result_export_location">%1$s/%2$s</string>
+    <string name="result_export_failed">Couldn\'t save to the gallery: %1$s</string>
+    <string name="result_share">Share</string>
+    <string name="export_section_title">Export Logs</string>
+    <string name="result_share_failed">No app on this device can receive a photo.</string>
+    <!-- Debug-only pose report (see PoseExport) -->
+    <string name="result_debug_export_poses">Export poses (.txt)</string>
+    <string name="result_debug_poses_export_failed">Could not read the poses back from the frames.</string>
+    <string name="result_take_another">New photo</string>
+    <string name="restitch_as">Restitch as:</string>
+    <string name="restitch_balanced">Balanced</string>
+    <string name="restitch_crisp">Crisp</string>
+    <string name="restitch_careful">Careful</string>
+    <string name="restitching">Restitching…</string>
+    <string name="result_discard_title">Discard this photo?</string>
+    <string name="result_discard_message">It hasn\'t been saved to your gallery yet, so starting a new one deletes it for good.</string>
+    <string name="result_discard_confirm">Discard</string>
+    <string name="result_discard_cancel">Keep it</string>
+</resources>

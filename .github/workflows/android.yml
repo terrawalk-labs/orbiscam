@@ -1,0 +1,72 @@
+name: build-debug
+
+# Builds the debug APKs. The APKs are uploaded as workflow artifacts, so a
+# device can be tested against without a local Android SDK: download, unzip,
+# `adb install`. Runs on manual dispatch, and on pull requests from outside
+# collaborators. PRs from the repo owner, members and collaborators skip it.
+#
+# The Gradle output is also written to a log artifact, so the full transcript
+# stays downloadable without cluttering the run summary.
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Manual runs always build. PRs build only when the author is not part of
+    # this repo, so our own PRs stay fast.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'),
+        github.event.pull_request.author_association)
+    runs-on: ubuntu-latest
+    env:
+      BUILD_LOG: build-debug.log
+
+    steps:
+      - name: Start
+        run: |
+          echo "Debug build ${{ github.run_number }} started at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "commit ${{ github.sha }} by ${{ github.actor }}"
+
+      - uses: actions/checkout@v4
+
+      # AGP 8.7.3 targets JDK 17; the module compiles Java and Kotlin at 17 too.
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # The runner image already ships an SDK, but this pins the packages the
+      # build needs and accepts the licences non-interactively.
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0 platform-tools"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
+
+      # arm64-v8a only: the ABI every modern phone runs. The OpenCV AAR still
+      # carries native libraries for all ABIs, but only this split is packaged.
+      # Normal Gradle output keeps the run readable. A failure still shows up
+      # in the step log and in the build log artifact.
+      - name: Assemble debug APK (arm64-v8a)
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug -PonlyAbi=arm64-v8a 2>&1 | tee "$BUILD_LOG"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: photosphere-debug-apk-arm64
+          path: app/build/outputs/apk/debug/*arm64-v8a*.apk
+          if-no-files-found: error

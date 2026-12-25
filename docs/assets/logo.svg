@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b111a"/>
+      <stop offset="100%" stop-color="#172233"/>
+    </linearGradient>
+    <radialGradient id="orb" cx="38%" cy="32%" r="65%">
+      <stop offset="0%" stop-color="#5cd6ff"/>
+      <stop offset="52%" stop-color="#1b7ca8"/>
+      <stop offset="100%" stop-color="#0c263b"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e0654e"/>
+      <stop offset="55%" stop-color="#f4b942"/>
+      <stop offset="100%" stop-color="#38d39f"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- Outer orbital 360 ring -->
+  <ellipse cx="256" cy="256" rx="184" ry="82" transform="rotate(-18 256 256)" fill="none" stroke="url(#ring)" stroke-width="18"/>
+  <!-- Central spherical lens -->
+  <circle cx="256" cy="256" r="126" fill="url(#orb)" stroke="#0f1724" stroke-width="10"/>
+  <!-- Iris rings -->
+  <circle cx="256" cy="256" r="68" fill="none" stroke="#a5f3fc" stroke-width="6" opacity="0.72"/>
+  <circle cx="256" cy="256" r="34" fill="#09131f" stroke="#38d39f" stroke-width="5"/>
+  <!-- Glass highlight -->
+  <ellipse cx="212" cy="202" rx="28" ry="14" transform="rotate(-32 212 202)" fill="#e0f2fe" opacity="0.65"/>
+  <!-- Foreground arc of orbit ring -->
+  <path d="M84 312 A184 82 -18 0 0 428 200" fill="none" stroke="url(#ring)" stroke-width="18" stroke-linecap="round"/>
+  <!-- 4 guided capture dots -->
+  <circle cx="114" cy="222" r="14" fill="#38d39f"/>
+  <circle cx="398" cy="290" r="14" fill="#e0654e"/>
+  <circle cx="256" cy="86" r="12" fill="#f4b942"/>
+  <circle cx="256" cy="426" r="12" fill="#38bdf8"/>
+</svg>

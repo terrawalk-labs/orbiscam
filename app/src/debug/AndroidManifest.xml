@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug-only additions to the manifest.
+
+  This file is merged only into the debug variant, so the release APK never
+  contains ExtendedCaptureActivity. The activity has no launcher entry of its
+  own: the debug build shows one app icon, and the screen is opened from a
+  debug-only button in the entry chooser. It is not exported, so nothing
+  outside the app can start it.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+      largeHeap: the extended capture renders a 4096x2048 sphere with several
+      full-canvas float arrays, which needs more than the default debug heap.
+      Debug only, so release is unaffected.
+    -->
+    <application
+        android:largeHeap="true"
+        android:enableOnBackInvokedCallback="true">
+
+        <activity
+            android:name=".extendedcapture.ExtendedCaptureActivity"
+            android:exported="false"
+            android:label="@string/extended_capture_label"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.PhotoSphere" />
+
+        <activity
+            android:name=".harness.DebugHarnessActivity"
+            android:exported="false"
+            android:label="Harness tests"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.PhotoSphere" />
+
+        <activity
+            android:name=".panorama.PanoramaDebugActivity"
+            android:exported="false"
+            android:label="Panorama (debug)"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.PhotoSphere" />
+
+    </application>
+
+</manifest>
