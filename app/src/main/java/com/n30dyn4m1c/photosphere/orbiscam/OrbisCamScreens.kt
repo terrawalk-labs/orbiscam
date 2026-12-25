@@ -29,20 +29,28 @@ import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -52,19 +60,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.FiberManualRecord
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.outlined.AddAPhoto
+import androidx.compose.material.icons.outlined.Animation
+import androidx.compose.material.icons.outlined.Camera
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PanoramaPhotosphere
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -75,6 +82,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -88,13 +96,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -102,12 +115,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.n30dyn4m1c.photosphere.result.PANO_TEXTURE_MAX_DIMENSION
 import com.n30dyn4m1c.photosphere.result.PanoramaSphereView
 import com.n30dyn4m1c.photosphere.stitching.sampleSizeFor
+import com.n30dyn4m1c.photosphere.ui.theme.ChromeScrim
 import com.n30dyn4m1c.photosphere.ui.theme.GlassContent
 import com.n30dyn4m1c.photosphere.ui.theme.GlassSurface
 import com.n30dyn4m1c.photosphere.ui.theme.PillShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import kotlin.math.cos
 import kotlin.math.sin
@@ -129,14 +144,15 @@ fun GalleryViewerScreen(
     var loading by remember { mutableStateOf(false) }
 
     val recentFiles = remember {
-        val dirs = listOfNotNull(
-            context.cacheDir,
-            context.getExternalFilesDir(null),
-        )
+        val dirs = listOfNotNull(context.cacheDir, context.getExternalFilesDir(null))
         dirs.flatMap { root ->
             root.walkTopDown()
                 .maxDepth(3)
-                .filter { it.isFile && (it.extension.lowercase() in setOf("jpg", "jpeg", "png")) && it.name.contains("sphere", ignoreCase = true) || it.name.contains("pano", ignoreCase = true) }
+                .filter {
+                    it.isFile &&
+                        (it.extension.lowercase() in setOf("jpg", "jpeg", "png")) &&
+                        (it.name.contains("sphere", ignoreCase = true) || it.name.contains("pano", ignoreCase = true))
+                }
                 .toList()
         }.distinctBy { it.absolutePath }
             .sortedByDescending { it.lastModified() }
@@ -296,13 +312,13 @@ fun GalleryViewerScreen(
 }
 
 // ---------------------------------------------------------------------------
-// 2. Photogrammetry Video + Audio + Sensors + Field Checklist Screen
+// 2. Full-Screen Photogrammetry Video + Audio + Sensors Screen
 // ---------------------------------------------------------------------------
 
 private val FIELD_CHECKLIST = listOf(
-    "Scacchiera calibrata (una sola volta per lente)",
-    "Marker AprilTag A4 fissati in piano e misurati",
-    "Gimbal livellato · 2 s fermo a inizio e fine clip",
+    "ChArUco calibrata (una sola volta per lente)",
+    "AprilTag A4 fissati in piano e misurati",
+    "Gimbal livellato · 2 s fermo a inizio e fine",
     "Inquadra i marker e dì a voce distanze/quote",
 )
 
@@ -315,20 +331,26 @@ fun PhotogrammetryScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val inventory = remember { CameraLensInventory.scan(context) }
+    val backLenses = remember(inventory) {
+        inventory.backLenses.ifEmpty { inventory.lenses }
+    }
     val recorder = remember { PhotogrammetrySessionRecorder(context) }
 
     var stats by remember { mutableStateOf(RecorderStats()) }
-    var selectedLens by remember { mutableStateOf(inventory.backLenses.firstOrNull() ?: inventory.lenses.firstOrNull()) }
+    var lensIdx by remember { mutableIntStateOf(0) }
+    val selectedLens = backLenses.getOrNull(lensIdx % backLenses.size.coerceAtLeast(1))
     var disableEis by remember { mutableStateOf(OrbisCamPrefs.isDisableEis(context)) }
     var recordAudio by remember { mutableStateOf(OrbisCamPrefs.isRecordAudio(context)) }
     var sessionLabel by remember { mutableStateOf("unical_pilot") }
     var markerNote by remember { mutableStateOf("") }
-    var showChecklist by remember { mutableStateOf(true) }
+
+    var showChecklistDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+    var showNoteDialog by remember { mutableStateOf(false) }
     val checked = remember { mutableStateListOf<Boolean>().apply { repeat(FIELD_CHECKLIST.size) { add(false) } } }
 
     var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
     var activeRecording by remember { mutableStateOf<Recording?>(null) }
-    var cameraStatus by remember { mutableStateOf("") }
 
     val previewView = remember {
         PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
@@ -338,7 +360,6 @@ fun PhotogrammetryScreen(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { }
 
-    // Bind live CameraX Preview + VideoCapture whenever lens or EIS changes
     LaunchedEffect(selectedLens?.id, disableEis) {
         val providerFuture = ProcessCameraProvider.getInstance(context)
         providerFuture.addListener({
@@ -357,17 +378,18 @@ fun PhotogrammetryScreen(
                 val preview = previewBuilder.build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
-
                 val qualitySelector = QualitySelector.fromOrderedList(
                     listOf(Quality.UHD, Quality.FHD, Quality.HD)
                 )
                 val vc = VideoCapture.withOutput(
                     Recorder.Builder().setQualitySelector(qualitySelector).build()
                 )
-                val selector = CameraSelector.Builder()
-                    .requireLensFacing(CameraSelector.LENS_FACING_BACK)
-                    .build()
-                val cam = provider.bindToLifecycle(lifecycleOwner, selector, preview, vc)
+                val cam = provider.bindToLifecycle(
+                    lifecycleOwner,
+                    CameraSelector.DEFAULT_BACK_CAMERA,
+                    preview,
+                    vc,
+                )
                 if (disableEis) {
                     runCatching {
                         Camera2CameraControl.from(cam.cameraControl).setCaptureRequestOptions(
@@ -381,143 +403,268 @@ fun PhotogrammetryScreen(
                     }
                 }
                 videoCapture = vc
-                cameraStatus = "Camera pronta (${selectedLens?.role?.label ?: "Main"}) · EIS ${if (disableEis) "OFF" else "ON"}"
             }.onFailure {
-                cameraStatus = "Preview video non disponibile: ${it.message}"
+                Toast.makeText(context, "Camera video: ${it.message}", Toast.LENGTH_SHORT).show()
             }
         }, ContextCompat.getMainExecutor(context))
     }
 
+    val stopEverything: () -> Unit = {
+        activeRecording?.stop()
+        activeRecording = null
+        if (recorder.currentStats().isRecording) {
+            recorder.stopSession()
+        }
+    }
+
     DisposableEffect(recorder) {
         recorder.onStats = { stats = it }
-        onDispose {
-            activeRecording?.stop()
-            activeRecording = null
-            if (recorder.currentStats().isRecording) {
-                recorder.stopSession()
-            }
-        }
+        onDispose { stopEverything() }
     }
 
     BackHandler {
-        activeRecording?.stop()
-        activeRecording = null
-        if (recorder.currentStats().isRecording) recorder.stopSession()
+        stopEverything()
         onBack()
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .systemBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = {
-                activeRecording?.stop()
-                if (recorder.currentStats().isRecording) recorder.stopSession()
-                onBack()
-            }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro")
+    val isCalibrated = selectedLens?.let { OrbisCamPrefs.hasLensCalibration(context, it.id) } == true
+    val shortLens = when (selectedLens?.role) {
+        LensRole.ULTRAWIDE -> "UW"
+        LensRole.TELEPHOTO -> "Tele"
+        LensRole.MACRO -> "Macro"
+        LensRole.FRONT -> "Front"
+        else -> "Main"
+    }
+
+    Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
+        // FULL-SCREEN live viewfinder
+        AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+
+        // Soft top & bottom gradient scrims for glass readability
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(120.dp)
+                .background(Brush.verticalGradient(listOf(ChromeScrim, Color.Transparent))),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(180.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, ChromeScrim))),
+        )
+
+        // TOP GLASS BAR
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            IconButton(
+                onClick = {
+                    stopEverything()
+                    onBack()
+                },
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(GlassSurface),
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro", tint = GlassContent)
+            }
+
+            // Status pill
+            val pillBg = if (stats.isRecording) Color(0xFFD14343) else GlassSurface
+            val statusText = if (stats.isRecording) {
+                val m = stats.elapsedSec / 60
+                val s = stats.elapsedSec % 60
+                "● REC %02d:%02d".format(m, s)
+            } else {
+                "$shortLens · EIS ${if (disableEis) "OFF" else "ON"} · ${if (isCalibrated) "CAL" else "NO CAL"}"
             }
             Text(
-                text = "Video + Sensori + GPS",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
+                text = statusText,
+                color = Color.White,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(PillShape)
+                    .background(pillBg)
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
             )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IconButton(
+                    onClick = { showChecklistDialog = true },
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(GlassSurface),
+                ) {
+                    Icon(Icons.Outlined.Checklist, contentDescription = "Checklist", tint = GlassContent)
+                }
+                IconButton(
+                    onClick = { showSettingsDialog = true },
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(GlassSurface),
+                ) {
+                    Icon(Icons.Outlined.Tune, contentDescription = "Opzioni camera", tint = GlassContent)
+                }
+            }
         }
 
-        // Live viewfinder
-        Card(shape = RoundedCornerShape(16.dp)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .background(Color.Black),
+        // BOTTOM GLASS BAR
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (stats.isRecording) {
+                Text(
+                    text = "A:${stats.accelSamples}  G:${stats.gyroSamples}  GPS:${stats.gpsSamples}  Note:${stats.markersCount}",
+                    color = GlassContent,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .clip(PillShape)
+                        .background(GlassSurface)
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
-                if (stats.isRecording) {
+                // Quick measurement note
+                IconButton(
+                    onClick = { showNoteDialog = true },
+                    enabled = stats.isRecording,
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(if (stats.isRecording) GlassSurface else GlassSurface.copy(alpha = 0.25f)),
+                ) {
+                    Icon(
+                        Icons.Outlined.EditNote,
+                        contentDescription = "Aggiungi nota",
+                        tint = if (stats.isRecording) GlassContent else GlassContent.copy(alpha = 0.4f),
+                    )
+                }
+
+                // Big pro REC / STOP shutter
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(78.dp)
+                        .clip(CircleShape)
+                        .border(4.dp, Color.White, CircleShape)
+                        .clickable {
+                            if (!stats.isRecording) {
+                                val missing = buildList {
+                                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                                        add(Manifest.permission.ACCESS_FINE_LOCATION)
+                                    }
+                                    if (recordAudio && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                        add(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                                if (missing.isNotEmpty()) {
+                                    permLauncher.launch(missing.toTypedArray())
+                                }
+                                val dir = recorder.startSession(
+                                    lensId = selectedLens?.id ?: "0",
+                                    lensRole = selectedLens?.role?.label ?: "Main Wide",
+                                    eisDisabledRequested = disableEis,
+                                    dualCamRequested = false,
+                                    label = sessionLabel,
+                                )
+                                val vc = videoCapture
+                                if (vc != null) {
+                                    val opts = FileOutputOptions.Builder(File(dir, "video.mp4")).build()
+                                    val audioOk = recordAudio && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                    var pending = vc.output.prepareRecording(context, opts)
+                                    if (audioOk) pending = pending.withAudioEnabled()
+                                    activeRecording = pending.start(ContextCompat.getMainExecutor(context)) { ev ->
+                                        if (ev is VideoRecordEvent.Finalize && ev.hasError()) {
+                                            Toast.makeText(context, "Errore video: ${ev.error}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                            } else {
+                                stopEverything()
+                                Toast.makeText(context, "Sessione salvata!", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                ) {
+                    if (stats.isRecording) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xFFE53935)),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(60.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFE53935)),
+                        )
+                    }
+                }
+
+                // Quick lens cycle pill
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(GlassSurface)
+                        .clickable(enabled = !stats.isRecording && backLenses.size > 1) {
+                            lensIdx = (lensIdx + 1) % backLenses.size
+                        },
+                ) {
                     Text(
-                        text = "● REC ${stats.elapsedSec}s",
-                        color = Color.White,
+                        text = shortLens,
+                        color = GlassContent,
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(10.dp)
-                            .clip(PillShape)
-                            .background(Color(0xFFD14343))
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
             }
         }
+    }
 
-        if (cameraStatus.isNotEmpty()) {
-            Text(
-                text = cameraStatus,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+    // --- Dialogs (keeps viewfinder 100% clean!) ---
 
-        // Lens & recording switches
-        Card(shape = RoundedCornerShape(16.dp)) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    inventory.backLenses.take(4).forEach { lens ->
-                        FilterChip(
-                            selected = selectedLens?.id == lens.id,
-                            onClick = { selectedLens = lens },
-                            label = { Text(lens.role.label) },
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Disattiva EIS (geometria stabile)", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = disableEis, onCheckedChange = {
-                        disableEis = it
-                        OrbisCamPrefs.setDisableEis(context, it)
-                    })
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Registra audio (note vocali)", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = recordAudio, onCheckedChange = {
-                        recordAudio = it
-                        OrbisCamPrefs.setRecordAudio(context, it)
-                    })
-                }
-            }
-        }
-
-        // Collapsible field checklist
-        Card(shape = RoundedCornerShape(16.dp)) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Checklist sul campo", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { showChecklist = !showChecklist }, modifier = Modifier.size(32.dp)) {
-                        Icon(if (showChecklist) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, contentDescription = null)
-                    }
-                }
-                if (showChecklist) {
+    if (showChecklistDialog) {
+        AlertDialog(
+            onDismissRequest = { showChecklistDialog = false },
+            icon = { Icon(Icons.Outlined.CheckCircle, contentDescription = null) },
+            title = { Text("Checklist sul campo") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = sessionLabel,
+                        onValueChange = { sessionLabel = it },
+                        label = { Text("Nome sessione") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     FIELD_CHECKLIST.forEachIndexed { idx, item ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = checked[idx], onCheckedChange = { checked[idx] = it })
@@ -525,161 +672,140 @@ fun PhotogrammetryScreen(
                         }
                     }
                 }
-            }
-        }
+            },
+            confirmButton = {
+                TextButton(onClick = { showChecklistDialog = false }) { Text("OK") }
+            },
+        )
+    }
 
-        // Controls
-        Card(shape = RoundedCornerShape(16.dp)) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = sessionLabel,
-                    onValueChange = { sessionLabel = it },
-                    label = { Text("Nome sessione (es. demacs_pilot)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Button(
-                    onClick = {
-                        if (!stats.isRecording) {
-                            val missing = buildList {
-                                if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                                    add(Manifest.permission.ACCESS_FINE_LOCATION)
-                                }
-                                if (recordAudio && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                                    add(Manifest.permission.RECORD_AUDIO)
-                                }
-                            }
-                            if (missing.isNotEmpty()) {
-                                permLauncher.launch(missing.toTypedArray())
-                            }
-                            val dir = recorder.startSession(
-                                lensId = selectedLens?.id ?: "0",
-                                lensRole = selectedLens?.role?.label ?: "Main Wide",
-                                eisDisabledRequested = disableEis,
-                                dualCamRequested = false,
-                                label = sessionLabel,
+    if (showSettingsDialog) {
+        AlertDialog(
+            onDismissRequest = { showSettingsDialog = false },
+            icon = { Icon(Icons.Outlined.Tune, contentDescription = null) },
+            title = { Text("Opzioni acquisizione") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Lente (${backLenses.size} rilevate)", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        backLenses.take(4).forEachIndexed { idx, lens ->
+                            FilterChip(
+                                selected = idx == lensIdx % backLenses.size,
+                                onClick = { lensIdx = idx },
+                                label = { Text(lens.role.label) },
                             )
-                            val vc = videoCapture
-                            if (vc != null) {
-                                val videoFile = File(dir, "video.mp4")
-                                val opts = FileOutputOptions.Builder(videoFile).build()
-                                val audioOk = recordAudio && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                                var pending = vc.output.prepareRecording(context, opts)
-                                if (audioOk) pending = pending.withAudioEnabled()
-                                activeRecording = pending.start(ContextCompat.getMainExecutor(context)) { ev ->
-                                    if (ev is VideoRecordEvent.Finalize && ev.hasError()) {
-                                        Toast.makeText(context, "Errore video: ${ev.error}", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                        } else {
-                            activeRecording?.stop()
-                            activeRecording = null
-                            recorder.stopSession()
-                            Toast.makeText(context, "Sessione salvata!", Toast.LENGTH_SHORT).show()
                         }
-                    },
-                    shape = PillShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (stats.isRecording) Color(0xFFD14343) else Color(0xFFC7513D),
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp),
-                ) {
-                    Icon(if (stats.isRecording) Icons.Filled.Stop else Icons.Filled.FiberManualRecord, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Disattiva EIS", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = disableEis, onCheckedChange = {
+                            disableEis = it
+                            OrbisCamPrefs.setDisableEis(context, it)
+                        })
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Audio / note vocali", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = recordAudio, onCheckedChange = {
+                            recordAudio = it
+                            OrbisCamPrefs.setRecordAudio(context, it)
+                        })
+                    }
                     Text(
-                        if (stats.isRecording) "STOP & SALVA (${stats.elapsedSec}s)" else "AVVIA VIDEO + SENSORI + GPS",
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                Text(
-                    text = "A:${stats.accelSamples} · G:${stats.gyroSamples} · M:${stats.magSamples} · R:${stats.rotSamples} · GPS:${stats.gpsSamples} · Note:${stats.markersCount}",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                )
-                if (stats.sessionDir.isNotEmpty()) {
-                    Text(
-                        text = stats.sessionDir,
+                        text = if (isCalibrated) "Stato lente: CALIBRATA (inclusa in session_meta.json)"
+                        else "Stato lente: non ancora calibrata (usa Calibrazione & Lenti).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-        }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSettingsDialog = false }) { Text("Chiudi") }
+            },
+        )
+    }
 
-        if (stats.isRecording) {
-            Card(shape = RoundedCornerShape(16.dp)) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = markerNote,
-                        onValueChange = { markerNote = it },
-                        label = { Text("Nota / misura (es. Porta 2.40 m)") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            recorder.addMarker(markerNote)
-                            markerNote = ""
-                        },
-                        shape = PillShape,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("+ Segna timestamp su sensori")
-                    }
-                }
-            }
-        }
+    if (showNoteDialog) {
+        AlertDialog(
+            onDismissRequest = { showNoteDialog = false },
+            title = { Text("Nota / misura sul clock") },
+            text = {
+                OutlinedTextField(
+                    value = markerNote,
+                    onValueChange = { markerNote = it },
+                    label = { Text("Es. Tra ID 00 e ID 01: 4.20 m") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    recorder.addMarker(markerNote)
+                    markerNote = ""
+                    showNoteDialog = false
+                    Toast.makeText(context, "Marker salvato", Toast.LENGTH_SHORT).show()
+                }) { Text("Salva") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNoteDialog = false }) { Text("Annulla") }
+            },
+        )
     }
 }
 
 // ---------------------------------------------------------------------------
-// 3. Visual Checkerboard Calibration & Multi-Lens Inventory Screen
+// 3. Full-Screen Visual ChArUco Calibration (Per-Step Reticles + Animated Phone/Frustum)
 // ---------------------------------------------------------------------------
 
 private data class CalibPose(
-    val title: String,
-    val offsetX: Float, // -1..1
-    val offsetY: Float, // -1..1
-    val scale: Float,   // 0.3..0.85
-    val tiltXDeg: Float,
-    val tiltYDeg: Float,
-    val rollDeg: Float,
+    val shortTitle: String,
+    val offsetX: Float,   // normalized -1..1 on viewfinder
+    val offsetY: Float,   // normalized -1..1 on viewfinder
+    val scale: Float,     // target board width fraction
+    val tiltXDeg: Float,  // pitch relative to board
+    val tiltYDeg: Float,  // yaw relative to board
+    val rollDeg: Float,   // in-plane rotation
+    val phoneSideAngle: Float, // angle for cyclic side/top diagram animation
+    val hint: String,
 )
 
 private val CALIB_POSES = listOf(
-    CalibPose("Frontale · centro (40–60 cm)", 0f, 0f, 0.56f, 0f, 0f, 0f),
-    CalibPose("Frontale · vicino (riempi il quadro)", 0f, 0f, 0.78f, 0f, 0f, 0f),
-    CalibPose("Angolo in alto a sinistra", -0.34f, -0.26f, 0.44f, 0f, 0f, 0f),
-    CalibPose("Angolo in alto a destra", 0.34f, -0.26f, 0.44f, 0f, 0f, 0f),
-    CalibPose("Angolo in basso a sinistra", -0.34f, 0.26f, 0.44f, 0f, 0f, 0f),
-    CalibPose("Angolo in basso a destra", 0.34f, 0.26f, 0.44f, 0f, 0f, 0f),
-    CalibPose("Inclinata +25° a sinistra", -0.08f, 0f, 0.56f, 0f, 25f, 0f),
-    CalibPose("Inclinata +25° a destra", 0.08f, 0f, 0.56f, 0f, -25f, 0f),
-    CalibPose("Inclinata +25° verso l'alto", 0f, -0.08f, 0.56f, 25f, 0f, 0f),
-    CalibPose("Inclinata +25° verso il basso", 0f, 0.08f, 0.56f, -25f, 0f, 0f),
-    CalibPose("Ruotata 90° (verticale)", 0f, 0f, 0.50f, 0f, 0f, 90f),
-    CalibPose("Diagonale 40° · distanza media", 0.05f, 0.04f, 0.50f, 14f, -14f, 38f),
+    CalibPose("Frontale · centro", 0f, 0f, 0.56f, 0f, 0f, 0f, 0f, "Tieni parallelo al foglio (~45 cm)"),
+    CalibPose("Vicino · riempi", 0f, 0f, 0.78f, 0f, 0f, 0f, 0f, "Avvicinati finché riempie il reticolo"),
+    CalibPose("Alto a sinistra", -0.32f, -0.25f, 0.42f, 0f, 0f, 0f, -10f, "Sposta il foglio nell'angolo in alto SX"),
+    CalibPose("Alto a destra", 0.32f, -0.25f, 0.42f, 0f, 0f, 0f, 10f, "Sposta il foglio nell'angolo in alto DX"),
+    CalibPose("Basso a sinistra", -0.32f, 0.25f, 0.42f, 0f, 0f, 0f, -10f, "Sposta il foglio nell'angolo in basso SX"),
+    CalibPose("Basso a destra", 0.32f, 0.25f, 0.42f, 0f, 0f, 0f, 10f, "Sposta il foglio nell'angolo in basso DX"),
+    CalibPose("Inclina +25° SX", -0.06f, 0f, 0.58f, 0f, 28f, 0f, -26f, "Guarda il foglio di lato da sinistra"),
+    CalibPose("Inclina +25° DX", 0.06f, 0f, 0.58f, 0f, -28f, 0f, 26f, "Guarda il foglio di lato da destra"),
+    CalibPose("Inclina +25° ALTO", 0f, -0.06f, 0.58f, 28f, 0f, 0f, -24f, "Alza il telefono e guarda verso il basso"),
+    CalibPose("Inclina +25° BASSO", 0f, 0.06f, 0.58f, -28f, 0f, 0f, 24f, "Abbassa il telefono e guarda verso l'alto"),
+    CalibPose("Ruota 90°", 0f, 0f, 0.48f, 0f, 0f, 90f, 0f, "Ruota il telefono in verticale (90°)"),
+    CalibPose("Diagonale 40°", 0.04f, 0.03f, 0.52f, 16f, -18f, 38f, 20f, "Inclina leggermente in diagonale"),
 )
 
+/**
+ * Full-screen perspective reticle overlay drawn directly on top of the live camera.
+ * Changes shape, size, position, and perspective skew for each of the 12 poses!
+ */
 @Composable
-private fun CheckerboardPosePreview(
+private fun CalibrationReticleOverlay(
     pose: CalibPose,
     modifier: Modifier = Modifier,
 ) {
-    Canvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .aspectRatio(16f / 9f)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF0E1520)),
-    ) {
+    Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-        val cx = w * (0.5f + pose.offsetX * 0.45f)
-        val cy = h * (0.5f + pose.offsetY * 0.45f)
-        val boardW = w * pose.scale * 0.72f
+        val cx = w * (0.5f + pose.offsetX * 0.52f)
+        val cy = h * (0.5f + pose.offsetY * 0.48f)
+        val boardW = w * pose.scale * 0.88f
         val boardH = boardW * 0.70f
 
         val radX = Math.toRadians(pose.tiltXDeg.toDouble())
@@ -688,49 +814,135 @@ private fun CheckerboardPosePreview(
         val cosZ = cos(radZ).toFloat()
         val sinZ = sin(radZ).toFloat()
 
-        // Project a normalized board point (-0.5..0.5, -0.5..0.5) with fake perspective
         fun proj(u: Float, v: Float): Offset {
             val lx = u * boardW
             val ly = v * boardH
             val rx = lx * cosZ - ly * sinZ
             val ry = lx * sinZ + ly * cosZ
-            val z = (rx * sin(radY) - ry * sin(radX)).toFloat() * 0.42f
-            val persp = 1f / (1f + z / (w * 0.85f))
+            val z = (rx * sin(radY) - ry * sin(radX)).toFloat() * 0.55f
+            val persp = 1f / (1f + z / (w * 0.82f))
             return Offset(cx + rx * persp, cy + ry * persp)
         }
 
-        // Subtle camera crosshair guide
-        drawLine(Color(0x33FFFFFF), Offset(w * 0.5f, 0f), Offset(w * 0.5f, h), strokeWidth = 1.5f)
-        drawLine(Color(0x33FFFFFF), Offset(0f, h * 0.5f), Offset(w, h * 0.5f), strokeWidth = 1.5f)
+        val p0 = proj(-0.5f, -0.5f)
+        val p1 = proj(0.5f, -0.5f)
+        val p2 = proj(0.5f, 0.5f)
+        val p3 = proj(-0.5f, 0.5f)
 
-        // White backing quad
-        val bg = Path().apply {
-            val p0 = proj(-0.56f, -0.58f)
-            val p1 = proj(0.56f, -0.58f)
-            val p2 = proj(0.56f, 0.58f)
-            val p3 = proj(-0.56f, 0.58f)
+        // Subtle screen center crosshair
+        drawLine(Color(0x28FFFFFF), Offset(w * 0.5f, h * 0.16f), Offset(w * 0.5f, h * 0.84f), strokeWidth = 1.5f)
+        drawLine(Color(0x28FFFFFF), Offset(w * 0.08f, h * 0.5f), Offset(w * 0.92f, h * 0.5f), strokeWidth = 1.5f)
+
+        // Translucent target board fill
+        val quad = Path().apply {
             moveTo(p0.x, p0.y); lineTo(p1.x, p1.y); lineTo(p2.x, p2.y); lineTo(p3.x, p3.y); close()
         }
-        drawPath(bg, color = Color(0xFFF1F5F9))
-        drawPath(bg, color = Color(0xFF38D39F), style = Stroke(width = 3f))
+        drawPath(quad, color = Color(0x1838D39F))
 
-        // 6x4 simplified squares representing the printed checkerboard
-        val cols = 6
-        val rows = 4
-        for (r in 0 until rows) {
-            for (c in 0 until cols) {
-                if ((r + c) % 2 == 0) {
-                    val u0 = -0.5f + c.toFloat() / cols
-                    val u1 = -0.5f + (c + 1).toFloat() / cols
-                    val v0 = -0.5f + r.toFloat() / rows
-                    val v1 = -0.5f + (r + 1).toFloat() / rows
-                    val cell = Path().apply {
-                        val a = proj(u0, v0); val b = proj(u1, v0); val d = proj(u1, v1); val e = proj(u0, v1)
-                        moveTo(a.x, a.y); lineTo(b.x, b.y); lineTo(d.x, d.y); lineTo(e.x, e.y); close()
-                    }
-                    drawPath(cell, color = Color(0xFF0B111A))
-                }
-            }
+        // Inner ChArUco guide grid (subtle)
+        for (i in 1..4) {
+            val t = -0.5f + i / 5f
+            val v0 = proj(t, -0.5f); val v1 = proj(t, 0.5f)
+            drawLine(Color(0x4538BDF8), v0, v1, strokeWidth = 1.5f)
+        }
+        for (j in 1..3) {
+            val t = -0.5f + j / 4f
+            val h0 = proj(-0.5f, t); val h1 = proj(0.5f, t)
+            drawLine(Color(0x4538BDF8), h0, h1, strokeWidth = 1.5f)
+        }
+
+        // Crisp glowing outer perspective border
+        drawPath(quad, color = Color(0xEE38D39F), style = Stroke(width = 4.5f))
+
+        // Bold corner target dots
+        listOf(p0, p1, p2, p3).forEach { pt ->
+            drawCircle(color = Color(0xFF38D39F), radius = 8f, center = pt)
+            drawCircle(color = Color(0xFF0B111A), radius = 3.5f, center = pt)
+        }
+    }
+}
+
+/**
+ * Smooth cyclic animated mini-diagram (~3.4 s loop) showing:
+ *   1. The printed ChArUco sheet lying flat/vertical as a reference bar,
+ *   2. The smartphone icon smoothly swinging from neutral to the target pose,
+ *   3. A translucent camera FOV frustum sweeping across the board!
+ */
+@Composable
+private fun AnimatedPhoneFrustumGuide(
+    pose: CalibPose,
+    modifier: Modifier = Modifier,
+) {
+    val infinite = rememberInfiniteTransition(label = "frustum")
+    val phase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1700, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "pose_t",
+    )
+
+    Canvas(
+        modifier = modifier
+            .size(width = 132.dp, height = 104.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xCC0B111A))
+            .border(1.dp, Color(0x5538BDF8), RoundedCornerShape(14.dp)),
+    ) {
+        val w = size.width
+        val h = size.height
+
+        // ChArUco board reference at the bottom
+        val boardLeft = w * 0.18f
+        val boardRight = w * 0.82f
+        val boardY = h * 0.80f
+        val segs = 6
+        val segW = (boardRight - boardLeft) / segs
+        for (i in 0 until segs) {
+            drawRect(
+                color = if (i % 2 == 0) Color(0xFFE2E8F0) else Color(0xFF1E293B),
+                topLeft = Offset(boardLeft + i * segW, boardY),
+                size = Size(segW, 8f),
+            )
+        }
+
+        // Animated phone position along an arc above the sheet
+        val targetAng = pose.phoneSideAngle * phase
+        val rad = Math.toRadians(targetAng.toDouble())
+        val baseDist = if (pose.scale > 0.7f) h * 0.34f else h * 0.50f
+        val dist = h * 0.46f * (1f - phase) + baseDist * phase
+        val px = w * 0.5f + (sin(rad) * dist * 0.92f).toFloat()
+        val py = boardY - (cos(rad) * dist).toFloat()
+
+        // Translucent glowing FOV frustum cone from phone to board edges
+        val frustum = Path().apply {
+            moveTo(px, py)
+            lineTo(boardLeft + 6f, boardY)
+            lineTo(boardRight - 6f, boardY)
+            close()
+        }
+        drawPath(frustum, color = Color(0x3338BDF8))
+        drawLine(Color(0xAA38BDF8), Offset(px, py), Offset(boardLeft + 6f, boardY), strokeWidth = 1.6f)
+        drawLine(Color(0xAA38BDF8), Offset(px, py), Offset(boardRight - 6f, boardY), strokeWidth = 1.6f)
+
+        // Animated smartphone silhouette rotated toward board center
+        val rollVisual = if (pose.rollDeg != 0f) pose.rollDeg * phase else targetAng * 0.85f
+        rotate(degrees = rollVisual, pivot = Offset(px, py)) {
+            drawRoundRect(
+                color = Color(0xFFE0654E),
+                topLeft = Offset(px - 18f, py - 6f),
+                size = Size(36f, 12f),
+                cornerRadius = CornerRadius(4f, 4f),
+            )
+            drawRoundRect(
+                color = Color(0xFF0F172A),
+                topLeft = Offset(px - 14f, py - 3.5f),
+                size = Size(28f, 7f),
+                cornerRadius = CornerRadius(2f, 2f),
+            )
+            drawCircle(color = Color(0xFF38D39F), radius = 3.2f, center = Offset(px, py + 4.5f))
         }
     }
 }
@@ -743,12 +955,14 @@ fun CalibrationAndLensesScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val inventory = remember { CameraLensInventory.scan(context) }
-    var selectedLens by remember { mutableStateOf(inventory.backLenses.firstOrNull() ?: inventory.lenses.firstOrNull()) }
+    val backLenses = remember(inventory) { inventory.backLenses.ifEmpty { inventory.lenses } }
+    var selectedLens by remember { mutableStateOf(backLenses.firstOrNull()) }
     var stepIndex by remember { mutableIntStateOf(0) }
     val doneSteps = remember { mutableStateListOf<Boolean>().apply { repeat(CALIB_POSES.size) { add(false) } } }
+    var showAnimGuide by remember { mutableStateOf(true) }
+    var showLensesDialog by remember { mutableStateOf(false) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
-    var savedCount by remember { mutableIntStateOf(0) }
 
     val calibDir = remember(selectedLens?.id) {
         val base = context.getExternalFilesDir(null) ?: context.filesDir
@@ -775,157 +989,241 @@ fun CalibrationAndLensesScreen(
     BackHandler { onBack() }
     val pose = CALIB_POSES[stepIndex]
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .systemBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro")
+    Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
+        // FULL-SCREEN live camera viewfinder
+        AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+
+        // Per-step perspective reticle overlay directly on top of the camera!
+        CalibrationReticleOverlay(pose = pose, modifier = Modifier.fillMaxSize())
+
+        // Soft top/bottom scrims
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(140.dp)
+                .background(Brush.verticalGradient(listOf(ChromeScrim, Color.Transparent))),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(170.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, ChromeScrim))),
+        )
+
+        // TOP GLASS BAR
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(GlassSurface),
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro", tint = GlassContent)
             }
-            Text(
-                text = "Calibrazione & Lenti",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(GlassSurface)
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = "${stepIndex + 1}/${CALIB_POSES.size} · ${pose.shortTitle}",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                LinearProgressIndicator(
+                    progress = { (doneSteps.count { it }).toFloat() / CALIB_POSES.size },
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .width(120.dp)
+                        .height(3.dp),
+                    color = Color(0xFF38D39F),
+                    trackColor = Color(0x44FFFFFF),
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IconButton(
+                    onClick = { showAnimGuide = !showAnimGuide },
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(if (showAnimGuide) Color(0x8838BDF8) else GlassSurface),
+                ) {
+                    Icon(Icons.Outlined.Animation, contentDescription = "Guida animata", tint = GlassContent)
+                }
+                IconButton(
+                    onClick = { showLensesDialog = true },
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(GlassSurface),
+                ) {
+                    Icon(Icons.Outlined.Camera, contentDescription = "Lenti", tint = GlassContent)
+                }
+            }
         }
 
-        // Visual guided pose preview
-        Card(shape = RoundedCornerShape(16.dp)) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+        // CYCLIC ANIMATED PHONE + FRUSTUM PiP (top-right, collapsible)
+        if (showAnimGuide) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 68.dp, end = 12.dp)
+                    .clickable { showAnimGuide = false },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                AnimatedPhoneFrustumGuide(pose = pose)
+                Text(
+                    text = "Vista telefono",
+                    color = Color(0xDDFFFFFF),
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier
+                        .padding(top = 3.dp)
+                        .clip(PillShape)
+                        .background(GlassSurface)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+        }
+
+        // BOTTOM GLASS CONTROLS
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = pose.hint,
+                color = GlassContent,
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .clip(PillShape)
+                    .background(GlassSurface)
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                IconButton(
+                    onClick = { stepIndex = (stepIndex - 1 + CALIB_POSES.size) % CALIB_POSES.size },
+                    modifier = Modifier
+                        .size(50.dp)
+                        .clip(CircleShape)
+                        .background(GlassSurface),
                 ) {
-                    Text(
-                        text = "Vista ${stepIndex + 1} / ${CALIB_POSES.size}",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Precedente", tint = GlassContent)
+                }
+
+                // Big calibration shutter button
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(76.dp)
+                        .clip(CircleShape)
+                        .border(4.dp, Color.White, CircleShape)
+                        .clickable {
+                            val ic = imageCapture ?: return@clickable
+                            val outFile = File(calibDir, "calib_%02d.jpg".format(stepIndex + 1))
+                            val opts = ImageCapture.OutputFileOptions.Builder(outFile).build()
+                            ic.takePicture(
+                                opts,
+                                ContextCompat.getMainExecutor(context),
+                                object : ImageCapture.OnImageSavedCallback {
+                                    override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                                        doneSteps[stepIndex] = true
+                                        val meta = JSONObject().apply {
+                                            put("lens_id", selectedLens?.id ?: "0")
+                                            put("lens_role", selectedLens?.role?.label ?: "Main")
+                                            put("board", "charuco_10x7_25mm_4x4_50_19mm")
+                                            put("shots_done", doneSteps.count { it })
+                                        }
+                                        runCatching { File(calibDir, "calib_meta.json").writeText(meta.toString(2)) }
+                                        Toast.makeText(context, "Salvata ${outFile.name}", Toast.LENGTH_SHORT).show()
+                                        if (stepIndex < CALIB_POSES.size - 1) stepIndex++
+                                    }
+                                    override fun onError(exc: ImageCaptureException) {
+                                        Toast.makeText(context, "Errore: ${exc.message}", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                            )
+                        },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(CircleShape)
+                            .background(if (doneSteps[stepIndex]) Color(0xFF38D39F) else Color.White),
                     )
+                }
+
+                IconButton(
+                    onClick = { stepIndex = (stepIndex + 1) % CALIB_POSES.size },
+                    modifier = Modifier
+                        .size(50.dp)
+                        .clip(CircleShape)
+                        .background(GlassSurface),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Successiva", tint = GlassContent)
+                }
+            }
+        }
+    }
+
+    if (showLensesDialog) {
+        AlertDialog(
+            onDismissRequest = { showLensesDialog = false },
+            icon = { Icon(Icons.Outlined.Camera, contentDescription = null) },
+            title = { Text("Lenti & stato calibrazione") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    inventory.lenses.forEach { l ->
+                        val cal = OrbisCamPrefs.hasLensCalibration(context, l.id)
+                        Text(
+                            text = "• ID ${l.id} (${l.facing}) ${l.role.label} · ${l.eq35mm?.let { "${it}mm" } ?: "?"} · ${if (cal) "CALIBRATA" else "da calibrare"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "${doneSteps.count { it }} scattate",
+                        text = "Android non permette di riscrivere il firmware della camera: OrbisCam salva i parametri in orbiscam_calib/ e nelle preferenze dell'app, allegandoli automaticamente al session_meta.json di ogni registrazione.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-                LinearProgressIndicator(
-                    progress = { (doneSteps.count { it }).toFloat() / CALIB_POSES.size },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(pose.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                CheckerboardPosePreview(pose = pose)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    OutlinedButton(
-                        onClick = { stepIndex = (stepIndex - 1 + CALIB_POSES.size) % CALIB_POSES.size },
-                        shape = PillShape,
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Prec.")
-                    }
-                    OutlinedButton(
-                        onClick = { stepIndex = (stepIndex + 1) % CALIB_POSES.size },
-                        shape = PillShape,
-                    ) {
-                        Text("Succ.")
-                        Spacer(Modifier.width(4.dp))
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-        }
-
-        // Live preview + shutter
-        Card(shape = RoundedCornerShape(16.dp)) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.Black),
-                ) {
-                    AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
-                }
-                Button(
-                    onClick = {
-                        val ic = imageCapture ?: return@Button
-                        val outFile = File(calibDir, "calib_%02d.jpg".format(stepIndex + 1))
-                        val opts = ImageCapture.OutputFileOptions.Builder(outFile).build()
-                        ic.takePicture(
-                            opts,
-                            ContextCompat.getMainExecutor(context),
-                            object : ImageCapture.OnImageSavedCallback {
-                                override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                                    doneSteps[stepIndex] = true
-                                    savedCount = doneSteps.count { it }
-                                    Toast.makeText(context, "Salvata ${outFile.name}", Toast.LENGTH_SHORT).show()
-                                    if (stepIndex < CALIB_POSES.size - 1) stepIndex++
-                                }
-                                override fun onError(exc: ImageCaptureException) {
-                                    Toast.makeText(context, "Errore scatto: ${exc.message}", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                        )
-                    },
-                    shape = PillShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
-                ) {
-                    Icon(Icons.Outlined.AddAPhoto, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Scatta vista ${stepIndex + 1}/${CALIB_POSES.size}")
-                }
-                Text(
-                    text = "Cartella: ${calibDir.absolutePath}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        // Detected hardware lens inventory
-        Card(shape = RoundedCornerShape(16.dp)) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text("Lenti rilevate (${inventory.lenses.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                inventory.lenses.forEach { l ->
                     Text(
-                        text = "• ID ${l.id} (${l.facing}) ${l.role.label} · ${l.eq35mm?.let { "${it}mm" } ?: "?"} · OIS=${if (l.hasOis) "sì" else "no"} · EIS=${if (l.hasEis) "sì" else "no"}",
+                        text = "Output scatti:\n${calibDir.absolutePath}",
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace,
                     )
                 }
-                Text(
-                    text = "Dual-Cam simultanea: ${if (inventory.supportsDualCam) "SÌ (${inventory.concurrentPairs.size} coppie)" else "NO"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Controllo remoto ADB / LLM", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Text(
-                    text = "adb shell am broadcast -a ${AdbControlReceiver.ACTION_CMD} --es cmd list_lenses\n" +
-                        "adb shell am broadcast -a ${AdbControlReceiver.ACTION_CMD} --es cmd open_photogrammetry\n" +
-                        "adb shell am broadcast -a ${AdbControlReceiver.ACTION_CMD} --es cmd open_calibration",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                )
-            }
-        }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLensesDialog = false }) { Text("Chiudi") }
+            },
+        )
     }
 }

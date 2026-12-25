@@ -107,9 +107,10 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
             write("timestamp_ns,elapsed_s,lat,lon,alt_m,accuracy_m,speed_ms,bearing_deg,utc_iso\n")
         }
 
+        val calJson = OrbisCamPrefs.getLensCalibrationJson(context, lensId)
         val meta = JSONObject().apply {
             put("app", "OrbisCam")
-            put("schema_version", "1.0.0")
+            put("schema_version", "1.1.0")
             put("started_utc", startWallIso)
             put("start_elapsed_realtime_ns", startMonoNs)
             put("clock_source", "SystemClock.elapsedRealtimeNanos")
@@ -118,6 +119,11 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
             put("lens_role", lensRole)
             put("eis_disabled_requested", eisDisabledRequested)
             put("dual_cam_requested", dualCamRequested)
+            put("calibration_status", if (calJson != null) "calibrated" else "uncalibrated")
+            if (calJson != null) {
+                runCatching { put("lens_calibration", JSONObject(calJson)) }
+                    .onFailure { put("lens_calibration_raw", calJson) }
+            }
         }
         File(dir, "session_meta.json").writeText(meta.toString(2))
 

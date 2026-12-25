@@ -4,9 +4,11 @@ import android.content.Context
 import com.n30dyn4m1c.photosphere.camera.DebugTargetPlans
 import com.n30dyn4m1c.photosphere.stitching.StitcherBackend
 import com.n30dyn4m1c.photosphere.ui.theme.MaterialYou
+import java.io.File
 
 /**
- * Optimal defaults & centralized preferences for OrbisCam.
+ * Optimal defaults & centralized preferences for OrbisCam, including per-lens
+ * camera calibration JSON storage (mirrored to orbiscam_calib/lens_<id>/calibration.json).
  */
 object OrbisCamPrefs {
     private const val PREFS = "orbiscam_prefs"
@@ -14,6 +16,7 @@ object OrbisCamPrefs {
     private const val KEY_DISABLE_EIS = "photogrammetry_disable_eis"
     private const val KEY_RECORD_AUDIO = "photogrammetry_record_audio"
     private const val KEY_DEV_OPTIONS = "show_dev_options"
+    private const val KEY_CALIB_PREFIX = "lens_calib_json_"
 
     const val DEFAULT_STRIP_EXIF = true
     const val DEFAULT_DISABLE_EIS = true
@@ -50,6 +53,28 @@ object OrbisCamPrefs {
     fun setShowDevOptions(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean(KEY_DEV_OPTIONS, value).apply()
     }
+
+    // --- Per-lens calibration profile storage (app prefs + external file mirror) ---
+
+    fun saveLensCalibrationJson(context: Context, lensId: String, json: String): File {
+        prefs(context).edit().putString("$KEY_CALIB_PREFIX$lensId", json).apply()
+        val base = context.getExternalFilesDir(null) ?: context.filesDir
+        val out = File(base, "orbiscam_calib/lens_$lensId/calibration.json")
+        out.parentFile?.mkdirs()
+        out.writeText(json)
+        return out
+    }
+
+    fun getLensCalibrationJson(context: Context, lensId: String): String? {
+        val cached = prefs(context).getString("$KEY_CALIB_PREFIX$lensId", null)
+        if (!cached.isNullOrBlank()) return cached
+        val base = context.getExternalFilesDir(null) ?: context.filesDir
+        val mirror = File(base, "orbiscam_calib/lens_$lensId/calibration.json")
+        return if (mirror.isFile) mirror.readText() else null
+    }
+
+    fun hasLensCalibration(context: Context, lensId: String): Boolean =
+        !getLensCalibrationJson(context, lensId).isNullOrBlank()
 
     fun resetAllDefaults(context: Context) {
         prefs(context).edit()

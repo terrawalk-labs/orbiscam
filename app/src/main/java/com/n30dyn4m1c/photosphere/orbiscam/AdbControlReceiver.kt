@@ -62,6 +62,32 @@ class AdbControlReceiver : BroadcastReceiver() {
                 resultData = "{\"ok\":true,\"opened\":\"$target\"}"
             }
 
+            "import_calibration" -> {
+                val lensId = intent.getStringExtra("lens_id") ?: "0"
+                val json = intent.getStringExtra("json").orEmpty()
+                if (json.isBlank()) {
+                    resultData = "{\"ok\":false,\"error\":\"missing json extra\"}"
+                } else {
+                    val saved = OrbisCamPrefs.saveLensCalibrationJson(context, lensId, json)
+                    resultData = JSONObject().apply {
+                        put("ok", true)
+                        put("lens_id", lensId)
+                        put("saved_to", saved.absolutePath)
+                    }.toString()
+                }
+            }
+
+            "get_calibration" -> {
+                val lensId = intent.getStringExtra("lens_id") ?: "0"
+                val json = OrbisCamPrefs.getLensCalibrationJson(context, lensId)
+                resultData = JSONObject().apply {
+                    put("ok", json != null)
+                    put("lens_id", lensId)
+                    put("calibration_status", if (json != null) "calibrated" else "uncalibrated")
+                    if (json != null) put("json", json)
+                }.toString()
+            }
+
             "status" -> {
                 val inv = CameraLensInventory.scan(context)
                 resultData = JSONObject().apply {

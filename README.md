@@ -25,9 +25,9 @@
 ## Processo ordinato sul campo
 
 1. **Stampa il kit A4 al 100%** (no *Adatta alla pagina*) da [`unical-walk/data/calibration/print_kit_a4/A4_unical_print_kit_ALL.pdf`](https://github.com/terrawalk-labs/unical-walk/tree/main/data/calibration/print_kit_a4):
-   - 1 foglio **scacchiera 9×6** (quadrati `25 mm`)
+   - 1 foglio **ChArUco `10×7`** (`9×6` angoli interni, quadrati `25 mm`, marker `4x4_50` da `19 mm`)
    - 8 fogli **AprilTag `tag36h11`** (`160 mm`, ID `00`–`07`)
-2. **Calibra una sola volta** per lente con **Calibrazione & Lenti** (12 pose guidate).
+2. **Calibra una sola volta** per lente con **Calibrazione & Lenti** (viewfinder full-screen con reticoli prospettici dedicati + guida animata telefono/frustum).
 3. **Foto 360° per Google Maps:** resta fermo sul punto, ruota sul posto e **tieni fermo ~0.3 s dentro ogni pallino** (finestra 2°) finché vibra / scatta in automatico.
 4. **Video fotogrammetrico + sensori:**
    - Spunta la checklist sul campo (AprilTag fissati in piano, EIS OFF, audio ON).
