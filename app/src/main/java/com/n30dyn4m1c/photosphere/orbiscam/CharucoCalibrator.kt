@@ -84,7 +84,7 @@ object CharucoCalibrator {
         if (!ensureOpenCv()) {
             return CharucoFrameCheck(false, 0, 0, 0, "OpenCV non disponibile")
         }
-        val gray = Imgcodecs.imread(file.absolutePath, Imgcodecs.IMREAD_GRAYSCALE)
+        val gray = Imgcodecs.imread(file.absolutePath, Imgcodecs.IMREAD_GRAYSCALE or Imgcodecs.IMREAD_IGNORE_ORIENTATION)
         val corners = MatOfPoint2f()
         val ids = MatOfInt()
         try {
@@ -150,7 +150,7 @@ object CharucoCalibrator {
         val detector = buildDetector()
 
         for (f in files) {
-            val gray = Imgcodecs.imread(f.absolutePath, Imgcodecs.IMREAD_GRAYSCALE)
+            val gray = Imgcodecs.imread(f.absolutePath, Imgcodecs.IMREAD_GRAYSCALE or Imgcodecs.IMREAD_IGNORE_ORIENTATION)
             val corners = MatOfPoint2f()
             val ids = MatOfInt()
             try {
@@ -310,7 +310,7 @@ object CharucoCalibrator {
                 else -> "Errore alto: rifai gli scatti più inclinati/mossi"
             }
             return CharucoCalibrationResult(
-                ok = true,
+                ok = rms.isFinite() && rms < 1.5,
                 rmsPx = rms,
                 imagesTotal = files.size,
                 imagesUsed = aligned.size,

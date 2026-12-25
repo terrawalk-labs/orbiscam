@@ -7,6 +7,10 @@ import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.CaptureRequest
 import android.net.Uri
 import android.widget.Toast
@@ -54,6 +58,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -325,17 +330,18 @@ private fun cameraSelectorForLens(lens: CameraLensInfo?): CameraSelector {
     }
     if (targetId.isNullOrBlank()) return CameraSelector.DEFAULT_BACK_CAMERA
     return CameraSelector.Builder()
+        .apply { if (lens?.isPhysicalSubCamera == true) setPhysicalCameraId(lens.id) }
         .addCameraFilter { infos ->
             val match = infos.filter { info ->
                 runCatching { Camera2CameraInfo.from(info).cameraId == targetId }.getOrDefault(false)
             }
-            match.ifEmpty { infos }
+            match
         }
         .build()
 }
 
 private val FIELD_CHECKLIST = listOf(
-    "FOGLIO C0 calibrato (1 volta per lente)",
+    "Lente e zoom scelti · C0 facoltativo",
     "FOGLI M00–M07 fissati in piano e misurati",
     "Gimbal livellato · 2 s fermo a inizio e fine",
     "Inquadra i fogli M e dì a voce le distanze",
@@ -359,6 +365,8 @@ fun PhotogrammetryScreen(
     var lensIdx by remember { mutableIntStateOf(0) }
     val selectedLens = backLenses.getOrNull(lensIdx % backLenses.size.coerceAtLeast(1))
     var disableEis by remember { mutableStateOf(OrbisCamPrefs.isDisableEis(context)) }
+    var lockExposure by remember { mutableStateOf(false) }
+    var infinityFocus by remember { mutableStateOf(false) }
     var recordAudio by remember { mutableStateOf(OrbisCamPrefs.isRecordAudio(context)) }
     var sessionLabel by remember { mutableStateOf("unical_pilot") }
     var markerNote by remember { mutableStateOf("") }
@@ -368,18 +376,24 @@ fun PhotogrammetryScreen(
     var showNoteDialog by remember { mutableStateOf(false) }
     val checked = remember { mutableStateListOf<Boolean>().apply { repeat(FIELD_CHECKLIST.size) { add(false) } } }
 
-    var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
+    var controls by remember { mutableStateOf<Camera2CameraControl?>(null) }
+    var boundId by remember { mutableStateOf("") }
+    var videoCapture by remember(selectedLens?.id, disableEis, infinityFocus) { mutableStateOf<VideoCapture<Recorder>?>(null) }
     var activeRecording by remember { mutableStateOf<Recording?>(null) }
 
     val previewView = remember {
         PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
     }
 
+    var permissionsRequested by remember { mutableStateOf(false) }
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { }
+    ) {
+        permissionsRequested = true
+        Toast.makeText(context, "Premi REC per registrare con i permessi concessi", Toast.LENGTH_SHORT).show()
+    }
 
-    LaunchedEffect(selectedLens?.id, disableEis) {
+    LaunchedEffect(selectedLens?.id, disableEis, infinityFocus) {
         val providerFuture = ProcessCameraProvider.getInstance(context)
         providerFuture.addListener({
             runCatching {
@@ -389,11 +403,34 @@ fun PhotogrammetryScreen(
                 val previewBuilder = Preview.Builder()
                 if (disableEis) {
                     Camera2Interop.Extender(previewBuilder)
+                        .setCaptureRequestOption(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
                         .setCaptureRequestOption(
                             CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
                             CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF,
                         )
                 }
+                if (android.os.Build.VERSION.SDK_INT >= 28 && !disableEis && selectedLens?.hasOis == true) {
+                    val manager = context.getSystemService(android.content.Context.CAMERA_SERVICE) as CameraManager
+                    val info = manager.getCameraCharacteristics(selectedLens.parentLogicalId ?: selectedLens.id)
+                    val modes = info[CameraCharacteristics.STATISTICS_INFO_AVAILABLE_OIS_DATA_MODES]
+                    if (modes?.contains(CaptureRequest.STATISTICS_OIS_DATA_MODE_ON) == true) {
+                        Camera2Interop.Extender(previewBuilder).setCaptureRequestOption(
+                            CaptureRequest.STATISTICS_OIS_DATA_MODE, CaptureRequest.STATISTICS_OIS_DATA_MODE_ON
+                        )
+                    }
+                }
+                if (infinityFocus && (selectedLens?.minFocusDistanceD ?: 0f) > 0f) {
+                    Camera2Interop.Extender(previewBuilder)
+                        .setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                        .setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, 0f)
+                }
+                Camera2Interop.Extender(previewBuilder).setSessionCaptureCallback(
+                    object : CameraCaptureSession.CaptureCallback() {
+                        override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+                            recorder.frame(result)
+                        }
+                    }
+                )
                 val preview = previewBuilder.build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
@@ -412,18 +449,8 @@ fun PhotogrammetryScreen(
                 runCatching {
                     cam.cameraControl.setZoomRatio(selectedLens?.targetZoomRatio ?: 1f)
                 }
-                if (disableEis) {
-                    runCatching {
-                        Camera2CameraControl.from(cam.cameraControl).setCaptureRequestOptions(
-                            CaptureRequestOptions.Builder()
-                                .setCaptureRequestOption(
-                                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF,
-                                )
-                                .build()
-                        )
-                    }
-                }
+                controls = Camera2CameraControl.from(cam.cameraControl)
+                boundId = Camera2CameraInfo.from(cam.cameraInfo).cameraId
                 videoCapture = vc
             }.onFailure {
                 Toast.makeText(context, "Camera video: ${it.message}", Toast.LENGTH_SHORT).show()
@@ -431,7 +458,17 @@ fun PhotogrammetryScreen(
         }, ContextCompat.getMainExecutor(context))
     }
 
+    fun setExposureLocked(locked: Boolean) {
+        if (!lockExposure) return
+        val options = CaptureRequestOptions.Builder()
+            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, locked)
+            .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, locked)
+            .build()
+        controls?.addCaptureRequestOptions(options)
+    }
+
     val stopEverything: () -> Unit = {
+        setExposureLocked(false)
         activeRecording?.stop()
         activeRecording = null
         if (recorder.currentStats().isRecording) {
@@ -508,7 +545,7 @@ fun PhotogrammetryScreen(
                 val s = stats.elapsedSec % 60
                 "● REC %02d:%02d".format(m, s)
             } else {
-                "$shortLens · EIS ${if (disableEis) "OFF" else "ON"} · ${if (isCalibrated) "CAL" else "NO CAL"}"
+                "$shortLens · ${if (disableEis) "SfM" else "Auto"} · ${if (isCalibrated) "C0" else "Standard"}"
             }
             Text(
                 text = statusText,
@@ -523,6 +560,7 @@ fun PhotogrammetryScreen(
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 IconButton(
+                    enabled = !stats.isRecording,
                     onClick = { showChecklistDialog = true },
                     modifier = Modifier
                         .size(44.dp)
@@ -532,6 +570,7 @@ fun PhotogrammetryScreen(
                     Icon(Icons.Outlined.Checklist, contentDescription = "Checklist", tint = GlassContent)
                 }
                 IconButton(
+                    enabled = !stats.isRecording,
                     onClick = { showSettingsDialog = true },
                     modifier = Modifier
                         .size(44.dp)
@@ -596,39 +635,62 @@ fun PhotogrammetryScreen(
                         .border(4.dp, Color.White, CircleShape)
                         .clickable {
                             if (!stats.isRecording) {
+                                val vc = videoCapture ?: return@clickable
                                 val missing = buildList {
                                     if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                                        add(Manifest.permission.ACCESS_COARSE_LOCATION)
                                         add(Manifest.permission.ACCESS_FINE_LOCATION)
                                     }
                                     if (recordAudio && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                                         add(Manifest.permission.RECORD_AUDIO)
                                     }
                                 }
-                                if (missing.isNotEmpty()) {
+                                if (missing.isNotEmpty() && !permissionsRequested) {
                                     permLauncher.launch(missing.toTypedArray())
+                                    return@clickable
                                 }
-                                val dir = recorder.startSession(
-                                    lensId = selectedLens?.id ?: "0",
-                                    lensRole = selectedLens?.role?.label ?: "Main Wide",
-                                    eisDisabledRequested = disableEis,
-                                    dualCamRequested = false,
-                                    label = sessionLabel,
-                                )
-                                val vc = videoCapture
-                                if (vc != null) {
+                                runCatching {
+                                    val dir = recorder.startSession(
+                                        cameraId = boundId,
+                                        infinityRequested = infinityFocus && (selectedLens?.minFocusDistanceD ?: 0f) > 0f,
+                                        lockRequested = lockExposure,
+                                        lensId = selectedLens?.id ?: "0",
+                                        lensRole = selectedLens?.role?.label ?: "Main Wide",
+                                        eisDisabledRequested = disableEis,
+                                        dualCamRequested = false,
+                                        label = sessionLabel,
+                                    )
+                                    setExposureLocked(true)
                                     val opts = FileOutputOptions.Builder(File(dir, "video.mp4")).build()
                                     val audioOk = recordAudio && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                                     var pending = vc.output.prepareRecording(context, opts)
                                     if (audioOk) pending = pending.withAudioEnabled()
                                     activeRecording = pending.start(ContextCompat.getMainExecutor(context)) { ev ->
-                                        if (ev is VideoRecordEvent.Finalize && ev.hasError()) {
-                                            Toast.makeText(context, "Errore video: ${ev.error}", Toast.LENGTH_SHORT).show()
+                                        if (ev is VideoRecordEvent.Start) recorder.videoStarted(dir)
+                                        if (ev is VideoRecordEvent.Finalize) {
+                                            if (recorder.currentStats().sessionDir == dir.absolutePath) {
+                                                setExposureLocked(false)
+                                                activeRecording = null
+                                                recorder.stopSession()
+                                            }
+                                            if (!ev.hasError()) {
+                                                kotlin.concurrent.thread(name = "OrbisCam-PTS") {
+                                                    runCatching { writeVideoTimeline(dir) }.onFailure {
+                                                        android.util.Log.w("OrbisCam", "Video timeline unavailable", it)
+                                                    }
+                                                }
+                                            }
+                                            val msg = if (ev.hasError()) "Errore video: ${ev.error}" else "Sessione salvata"
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                         }
                                     }
+                                }.onFailure {
+                                    setExposureLocked(false)
+                                    recorder.stopSession()
+                                    Toast.makeText(context, "Errore video: ${it.message}", Toast.LENGTH_LONG).show()
                                 }
                             } else {
                                 stopEverything()
-                                Toast.makeText(context, "Sessione salvata!", Toast.LENGTH_SHORT).show()
                             }
                         },
                 ) {
@@ -707,10 +769,10 @@ fun PhotogrammetryScreen(
             icon = { Icon(Icons.Outlined.Tune, contentDescription = null) },
             title = { Text("Opzioni acquisizione") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Lente (${backLenses.size} rilevate)", style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        backLenses.take(4).forEachIndexed { idx, lens ->
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        backLenses.forEachIndexed { idx, lens ->
                             FilterChip(
                                 selected = idx == lensIdx % backLenses.size,
                                 onClick = { lensIdx = idx },
@@ -723,7 +785,7 @@ fun PhotogrammetryScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Disattiva EIS", style = MaterialTheme.typography.bodyMedium)
+                        Text("Disattiva EIS e OIS", style = MaterialTheme.typography.bodyMedium)
                         Switch(checked = disableEis, onCheckedChange = {
                             disableEis = it
                             OrbisCamPrefs.setDisableEis(context, it)
@@ -740,9 +802,17 @@ fun PhotogrammetryScreen(
                             OrbisCamPrefs.setRecordAudio(context, it)
                         })
                     }
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                        Text("Fuoco a infinito · distanze lunghe", Modifier.weight(1f))
+                        Switch(infinityFocus, { infinityFocus = it }, enabled = (selectedLens?.minFocusDistanceD ?: 0f) > 0f)
+                    }
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                        Text("Blocca esposizione e bianco al REC", Modifier.weight(1f))
+                        Switch(lockExposure, { lockExposure = it })
+                    }
                     Text(
-                        text = if (isCalibrated) "Stato lente: CALIBRATA (inclusa in session_meta.json)"
-                        else "Stato lente: non ancora calibrata (usa Calibrazione & Lenti).",
+                        text = if (isCalibrated) "Profilo C0 incluso come riferimento per le foto. Il video può avere un ritaglio diverso."
+                        else "Puoi registrare subito con le impostazioni del telefono. Usa C0 solo per misurare la lente.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -827,7 +897,7 @@ private fun CalibrationReticleOverlay(
         val h = size.height
         val cx = w * (0.5f + pose.offsetX * 0.52f)
         val cy = h * (0.5f + pose.offsetY * 0.48f)
-        val boardW = w * pose.scale * 0.88f
+        val boardW = minOf(w, h * 1.12f) * pose.scale * 0.88f
         val boardH = boardW * 0.70f
 
         val radX = Math.toRadians(pose.tiltXDeg.toDouble())
@@ -920,23 +990,23 @@ private fun AnimatedPhoneFrustumGuide(
         val boardLeft = w * 0.18f
         val boardRight = w * 0.82f
         val boardY = h * 0.80f
-        val segs = 6
+        val segs = 10
         val segW = (boardRight - boardLeft) / segs
         for (i in 0 until segs) {
             drawRect(
                 color = if (i % 2 == 0) Color(0xFFE2E8F0) else Color(0xFF1E293B),
                 topLeft = Offset(boardLeft + i * segW, boardY),
-                size = Size(segW, 8f),
+                size = Size(segW, 6.dp.toPx()),
             )
         }
 
         // Animated phone position along an arc above the sheet
-        val targetAng = pose.phoneSideAngle * phase
+        val targetAng = if (pose.tiltXDeg == 0f && pose.tiltYDeg == 0f) 0f else pose.phoneSideAngle * phase
         val rad = Math.toRadians(targetAng.toDouble())
         val baseDist = if (pose.scale > 0.7f) h * 0.34f else h * 0.50f
         val dist = h * 0.46f * (1f - phase) + baseDist * phase
-        val px = w * 0.5f + (sin(rad) * dist * 0.92f).toFloat()
-        val py = boardY - (cos(rad) * dist).toFloat()
+        val px = w * (0.5f - pose.offsetX * phase * .42f) + (sin(rad) * dist * 0.92f).toFloat()
+        val py = boardY - h * pose.offsetY * phase * .55f - (cos(rad) * dist).toFloat()
 
         // Translucent glowing FOV frustum cone from phone to board edges
         val frustum = Path().apply {
@@ -949,22 +1019,23 @@ private fun AnimatedPhoneFrustumGuide(
         drawLine(Color(0xAA38BDF8), Offset(px, py), Offset(boardLeft + 6f, boardY), strokeWidth = 1.6f)
         drawLine(Color(0xAA38BDF8), Offset(px, py), Offset(boardRight - 6f, boardY), strokeWidth = 1.6f)
 
-        // Animated smartphone silhouette rotated toward board center
-        val rollVisual = if (pose.rollDeg != 0f) pose.rollDeg * phase else targetAng * 0.85f
+        // Keep the lens legible on high-density screens.
+        val rollVisual = if (pose.rollDeg != 0f) pose.rollDeg * phase else targetAng
+        val unit = w / 132f
         rotate(degrees = rollVisual, pivot = Offset(px, py)) {
             drawRoundRect(
-                color = Color(0xFFE0654E),
-                topLeft = Offset(px - 18f, py - 6f),
-                size = Size(36f, 12f),
-                cornerRadius = CornerRadius(4f, 4f),
+                color = Color(0xFFE2E8F0),
+                topLeft = Offset(px - 17*unit, py - 6*unit),
+                size = Size(34*unit, 12*unit),
+                cornerRadius = CornerRadius(4*unit),
             )
             drawRoundRect(
                 color = Color(0xFF0F172A),
-                topLeft = Offset(px - 14f, py - 3.5f),
-                size = Size(28f, 7f),
-                cornerRadius = CornerRadius(2f, 2f),
+                topLeft = Offset(px - 15*unit, py - 4*unit),
+                size = Size(30*unit, 8*unit),
+                cornerRadius = CornerRadius(3*unit),
             )
-            drawCircle(color = Color(0xFF38D39F), radius = 3.2f, center = Offset(px, py + 4.5f))
+            drawCircle(Color(0xFF38D39F), radius = 3*unit, center = Offset(px, py + 4*unit))
         }
     }
 }
@@ -988,7 +1059,7 @@ fun CalibrationAndLensesScreen(
     var calibResultDialog by remember { mutableStateOf<CharucoCalibrationResult?>(null) }
     var showAnimGuide by remember { mutableStateOf(true) }
     var showLensesDialog by remember { mutableStateOf(false) }
-    var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+    var imageCapture by remember(selectedLens?.id) { mutableStateOf<ImageCapture?>(null) }
     val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
 
     val calibDir = remember(selectedLens?.id) {
@@ -1012,7 +1083,10 @@ fun CalibrationAndLensesScreen(
                 val preview = previewBuilder.build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
-                val ic = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()
+                val ic = ImageCapture.Builder()
+                    .setTargetAspectRatio(androidx.camera.core.AspectRatio.RATIO_16_9)
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                    .build()
                 val cam = provider.bindToLifecycle(
                     lifecycleOwner,
                     cameraSelectorForLens(selectedLens),
@@ -1131,7 +1205,7 @@ fun CalibrationAndLensesScreen(
             ) {
                 AnimatedPhoneFrustumGuide(pose = pose)
                 Text(
-                    text = "Vista telefono",
+                    text = if (pose.tiltXDeg != 0f) "Vista laterale" else "Vista dall’alto",
                     color = Color(0xDDFFFFFF),
                     style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier
@@ -1218,6 +1292,7 @@ fun CalibrationAndLensesScreen(
                         .border(4.dp, Color.White, CircleShape)
                         .clickable {
                             val ic = imageCapture ?: return@clickable
+                            val capturedLens = selectedLens
                             val capturedStep = stepIndex
                             val outFile = File(calibDir, "calib_%02d.jpg".format(capturedStep + 1))
                             val opts = ImageCapture.OutputFileOptions.Builder(outFile).build()
@@ -1230,6 +1305,7 @@ fun CalibrationAndLensesScreen(
                                             val check = withContext(Dispatchers.IO) {
                                                 CharucoCalibrator.detectInFile(outFile)
                                             }
+                                            if (selectedLens != capturedLens) return@launch
                                             stepCorners[capturedStep] = check.cornersDetected
                                             doneSteps[capturedStep] = check.ok
                                             lastCheckMsg = if (check.ok) "✓ ${check.message}" else "⚠ ${check.message}"
@@ -1324,7 +1400,7 @@ fun CalibrationAndLensesScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "${if (isSel) "● " else "• "}ID ${l.id} (${l.facing}) ${l.role.label} · ${l.eq35mm?.let { "${it}mm" } ?: "?"} · ${if (cal) "CAL" else "da calibrare"}",
+                                text = "${if (isSel) "● " else "• "}ID ${l.id} (${l.facing}) ${l.role.label} · ${l.eq35mm?.let { "${it}mm" } ?: "?"} · ${if (cal) "CAL" else "standard"}",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontFamily = FontFamily.Monospace,
                             )

@@ -6,6 +6,13 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -34,13 +41,7 @@ data class RecorderStats(
     val elapsedSec: Long = 0,
 )
 
-/**
- * Synchronized visual-inertial + GPS + voice-note marker logger (MIT design
- * inspired by A3DV/VIRec). Every sample shares the monotonic
- * `SystemClock.elapsedRealtimeNanos()` clock so desktop photogrammetry scripts
- * (`unical-walk/pipeline/01_audit_dataset.py` & `02_extract_keyframes.py`) can
- * verify sync, drift, and rate directly.
- */
+/** Sensor timestamps use elapsed realtime. Camera timestamps may use a separate clock. */
 class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventListener, LocationListener {
 
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
@@ -49,7 +50,54 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
     private var activeDir: File? = null
     private var startMonoNs: Long = 0L
     private var startWallIso: String = ""
-    private var selectedLensId: String = "0"
+    private val main = Handler(Looper.getMainLooper())
+    private var worker: HandlerThread? = null
+    private val extra = mutableMapOf<Int, BufferedWriter>()
+    private var ois: BufferedWriter? = null
+    private var frames: BufferedWriter? = null
+    private var meta = JSONObject()
+    private var lastStatsNs = 0L
+    private var realtimeCamera = false
+    private var frameCount = 0L
+
+    @Synchronized
+    fun videoStarted(dir: File) {
+        if (!recording || activeDir != dir) return
+        meta.put("video_start_elapsed_ns", SystemClock.elapsedRealtimeNanos())
+        File(dir, "session_meta.json").writeText(meta.toString(2))
+    }
+
+    @Synchronized
+    fun frame(result: TotalCaptureResult) {
+        if (!recording || !meta.has("video_start_elapsed_ns")) return
+        val ts = result[CaptureResult.SENSOR_TIMESTAMP] ?: return
+        if (realtimeCamera && ts < startMonoNs) return
+        val physical = if (Build.VERSION.SDK_INT >= 28) result[CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID] else null
+        val crop = result[CaptureResult.SCALER_CROP_REGION]
+        val row = listOf(
+            ts, result.frameNumber, result[CaptureResult.SENSOR_EXPOSURE_TIME],
+            result[CaptureResult.SENSOR_SENSITIVITY], result[CaptureResult.LENS_FOCAL_LENGTH],
+            result[CaptureResult.LENS_FOCUS_DISTANCE], result[CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW],
+            result[CaptureResult.LENS_OPTICAL_STABILIZATION_MODE],
+            result[CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE], physical,
+            crop?.left, crop?.top, crop?.right, crop?.bottom,
+            result[CaptureResult.CONTROL_AF_STATE], result[CaptureResult.CONTROL_AE_STATE],
+            result[CaptureResult.CONTROL_AWB_STATE],
+        )
+        frames?.write(row.joinToString(",", postfix = "\n") { it?.toString().orEmpty() })
+        if (Build.VERSION.SDK_INT >= 28) {
+            result[CaptureResult.STATISTICS_OIS_SAMPLES]?.forEach { sample ->
+                if (ois == null) {
+                    ois = File(activeDir, "ois_samples.csv").bufferedWriter().apply {
+                        write("timestamp_ns,frame_number,x_shift_px,y_shift_px\n")
+                    }
+                }
+                ois?.write("${sample.timestamp},${result.frameNumber},${sample.xshift},${sample.yshift}\n")
+            }
+        }
+        frameCount++
+    }
+
     private var recording = false
 
     private var accelWriter: BufferedWriter? = null
@@ -70,7 +118,11 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
     var onStats: ((RecorderStats) -> Unit)? = null
 
     @SuppressLint("MissingPermission")
+    @Synchronized
     fun startSession(
+        cameraId: String,
+        infinityRequested: Boolean,
+        lockRequested: Boolean,
         lensId: String,
         lensRole: String,
         eisDisabledRequested: Boolean,
@@ -78,13 +130,16 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
         label: String = "session",
     ): File {
         if (recording) stopSession()
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val safeLabel = label.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "session" }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        val safeLabel = label.take(80).replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "session" }
         val baseDir = context.getExternalFilesDir(null) ?: context.filesDir
         val dir = File(baseDir, "orbiscam_sessions/${stamp}_$safeLabel").apply { mkdirs() }
 
         activeDir = dir
-        selectedLensId = lensId
+        recording = true
+        meta = JSONObject()
+        frameCount = 0L
+        lastStatsNs = 0L
         startMonoNs = SystemClock.elapsedRealtimeNanos()
         startWallIso = isoUtcNow()
         accelCount = 0; gyroCount = 0; magCount = 0; rotCount = 0; gpsCount = 0
@@ -108,9 +163,33 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
         }
 
         val calJson = OrbisCamPrefs.getLensCalibrationJson(context, lensId)
-        val meta = JSONObject().apply {
+        frames = File(dir, "frame_timestamps.csv").bufferedWriter().apply {
+            write("timestamp_ns,frame_number,exposure_ns,iso,focal_mm,focus_diopters,rolling_shutter_skew_ns,ois_mode,eis_mode,physical_id,crop_left,crop_top,crop_right,crop_bottom,af_state,ae_state,awb_state\n")
+        }
+        val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val camera = manager.getCameraCharacteristics(cameraId)
+        val optics = runCatching { manager.getCameraCharacteristics(lensId.substringBefore("@zoom_")) }.getOrDefault(camera)
+        realtimeCamera = camera[CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE] ==
+            CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+        meta = JSONObject().apply {
+            put("camera_id", cameraId)
+            put("focus_infinity_requested", infinityRequested)
+            put("ae_awb_lock_requested", lockRequested)
+            put("camera_clock", if (realtimeCamera) "elapsed_realtime" else "unknown")
+            put("video_start_source", "CameraX.Start_callback")
+            put("frame_source", "Camera2_capture_results")
+            put("ois_disabled_requested", eisDisabledRequested)
+            optics[CameraCharacteristics.LENS_INTRINSIC_CALIBRATION]?.let {
+                put("factory_intrinsics_sensor_px", JSONArray(it))
+            }
+            optics[CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE]?.let {
+                put("pre_correction_array", JSONArray(listOf(it.left, it.top, it.right, it.bottom)))
+            }
+            if (Build.VERSION.SDK_INT >= 28) optics[CameraCharacteristics.LENS_DISTORTION]?.let {
+                put("factory_distortion_android", JSONArray(it))
+            }
             put("app", "OrbisCam")
-            put("schema_version", "1.1.0")
+            put("schema_version", "1.2.0")
             put("started_utc", startWallIso)
             put("start_elapsed_realtime_ns", startMonoNs)
             put("clock_source", "SystemClock.elapsedRealtimeNanos")
@@ -119,7 +198,7 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
             put("lens_role", lensRole)
             put("eis_disabled_requested", eisDisabledRequested)
             put("dual_cam_requested", dualCamRequested)
-            put("calibration_status", if (calJson != null) "calibrated" else "uncalibrated")
+            put("calibration_status", if (calJson != null) "charuco_stills" else "device_default")
             if (calJson != null) {
                 runCatching { put("lens_calibration", JSONObject(calJson)) }
                     .onFailure { put("lens_calibration_raw", calJson) }
@@ -127,14 +206,34 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
         }
         File(dir, "session_meta.json").writeText(meta.toString(2))
 
-        listOf(
+        val thread = HandlerThread("OrbisCam-IMU").apply { start() }
+        worker = thread
+        val handler = Handler(thread.looper)
+        val streams = mapOf(
+            Sensor.TYPE_PRESSURE to ("pressure" to "pressure_hpa"),
+            Sensor.TYPE_GAME_ROTATION_VECTOR to ("game_rotation" to "qx,qy,qz,qw"),
+            Sensor.TYPE_GYROSCOPE_UNCALIBRATED to ("gyro_raw" to "gx_rads,gy_rads,gz_rads,bx,by,bz"),
+            Sensor.TYPE_ACCELEROMETER_UNCALIBRATED to ("accel_raw" to "ax_ms2,ay_ms2,az_ms2,bx,by,bz"),
+        )
+        (listOf(
             Sensor.TYPE_ACCELEROMETER,
             Sensor.TYPE_GYROSCOPE,
             Sensor.TYPE_MAGNETIC_FIELD,
             Sensor.TYPE_ROTATION_VECTOR,
-        ).forEach { type ->
+        ) + streams.keys).forEach { type ->
             sensorManager.getDefaultSensor(type)?.let { s ->
-                sensorManager.registerListener(this, s, SensorManager.SENSOR_DELAY_GAME)
+                val periodUs = when (type) {
+                    Sensor.TYPE_PRESSURE -> 50000
+                    Sensor.TYPE_ACCELEROMETER_UNCALIBRATED, Sensor.TYPE_GYROSCOPE_UNCALIBRATED -> 0
+                    else -> 10000
+                }
+                val registered = runCatching { sensorManager.registerListener(this, s, periodUs, handler) }
+                    .getOrElse { sensorManager.registerListener(this, s, 10000, handler) }
+                if (registered) streams[type]?.let { (name, columns) ->
+                    extra[type] = File(dir, "$name.csv").bufferedWriter().apply {
+                        write("timestamp_ns,elapsed_s,$columns\n")
+                    }
+                }
             }
         }
 
@@ -147,11 +246,11 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
             }
         }
 
-        recording = true
         emitStats()
         return dir
     }
 
+    @Synchronized
     fun addMarker(note: String) {
         if (!recording) return
         val nowNs = SystemClock.elapsedRealtimeNanos()
@@ -167,26 +266,37 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
         emitStats()
     }
 
+    @Synchronized
     fun stopSession(): File? {
         if (!recording) return activeDir
         recording = false
         sensorManager.unregisterListener(this)
         runCatching { locationManager.removeUpdates(this) }
 
-        listOf(accelWriter, gyroWriter, magWriter, rotWriter, gpsWriter).forEach { w ->
+        worker?.quitSafely()
+        worker = null
+        (extra.values + listOf(accelWriter, gyroWriter, magWriter, rotWriter, gpsWriter, frames, ois)).forEach { w ->
             runCatching { w?.flush(); w?.close() }
         }
+        extra.clear()
+        ois = null
+        frames = null
         accelWriter = null; gyroWriter = null; magWriter = null; rotWriter = null; gpsWriter = null
 
         val dir = activeDir
         if (dir != null) {
-            File(dir, "markers.json").writeText(markers.toString(2))
-            writeGpx(File(dir, "track.gpx"))
+            meta.put("camera_result_count", frameCount)
+            runCatching {
+                File(dir, "session_meta.json").writeText(meta.toString(2))
+                File(dir, "markers.json").writeText(markers.toString(2))
+                writeGpx(File(dir, "track.gpx"))
+            }.onFailure { android.util.Log.e("OrbisCam", "Session metadata write failed", it) }
         }
         emitStats()
         return dir
     }
 
+    @Synchronized
     fun currentStats(): RecorderStats {
         val elapsed = if (recording) (SystemClock.elapsedRealtimeNanos() - startMonoNs) / 1_000_000_000L else 0L
         return RecorderStats(
@@ -203,41 +313,63 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
         )
     }
 
+    @Synchronized
     override fun onSensorChanged(event: SensorEvent) {
         if (!recording) return
         val ts = event.timestamp
-        val el = (SystemClock.elapsedRealtimeNanos() - startMonoNs) / 1e9
+        if (ts < startMonoNs) return
+        val el = (ts - startMonoNs) / 1e9
+        extra[event.sensor.type]?.let { writer ->
+            val count = when (event.sensor.type) {
+                Sensor.TYPE_PRESSURE -> 1
+                Sensor.TYPE_GAME_ROTATION_VECTOR -> 4
+                else -> 6
+            }
+            writer.write(buildString {
+                append(ts).append(',').append(el)
+                repeat(count) { i ->
+                    append(',')
+                    event.values.getOrNull(i)?.let { append(it) }
+                }
+                append('\n')
+            })
+        }
         when (event.sensor.type) {
             Sensor.TYPE_ACCELEROMETER -> {
-                accelWriter?.write("$ts,${"%.4f".format(Locale.US, el)},${event.values[0]},${event.values[1]},${event.values[2]}\n")
+                accelWriter?.write("$ts,$el,${event.values[0]},${event.values[1]},${event.values[2]}\n")
                 accelCount++
             }
             Sensor.TYPE_GYROSCOPE -> {
-                gyroWriter?.write("$ts,${"%.4f".format(Locale.US, el)},${event.values[0]},${event.values[1]},${event.values[2]}\n")
+                gyroWriter?.write("$ts,$el,${event.values[0]},${event.values[1]},${event.values[2]}\n")
                 gyroCount++
             }
             Sensor.TYPE_MAGNETIC_FIELD -> {
-                magWriter?.write("$ts,${"%.4f".format(Locale.US, el)},${event.values[0]},${event.values[1]},${event.values[2]}\n")
+                magWriter?.write("$ts,$el,${event.values[0]},${event.values[1]},${event.values[2]}\n")
                 magCount++
             }
             Sensor.TYPE_ROTATION_VECTOR -> {
                 val qw = if (event.values.size > 3) event.values[3] else 1f
-                rotWriter?.write("$ts,${"%.4f".format(Locale.US, el)},${event.values[0]},${event.values[1]},${event.values[2]},$qw\n")
+                rotWriter?.write("$ts,$el,${event.values[0]},${event.values[1]},${event.values[2]},$qw\n")
                 rotCount++
             }
         }
-        if ((accelCount + gyroCount) % 40L == 0L) emitStats()
+        if (ts - lastStatsNs >= 250_000_000L) {
+            lastStatsNs = ts
+            main.post { if (recording) emitStats() }
+        }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
+    @Synchronized
     override fun onLocationChanged(location: Location) {
         if (!recording) return
-        val ts = SystemClock.elapsedRealtimeNanos()
+        val ts = location.elapsedRealtimeNanos
+        if (ts < startMonoNs) return
         val el = (ts - startMonoNs) / 1e9
-        val iso = isoUtcNow()
+        val iso = isoUtcNow(Date(location.time))
         gpsWriter?.write(
-            "$ts,${"%.4f".format(Locale.US, el)},${location.latitude},${location.longitude},${location.altitude},${location.accuracy},${location.speed},${location.bearing},$iso\n"
+            "$ts,$el,${location.latitude},${location.longitude},${location.altitude},${location.accuracy},${location.speed},${location.bearing},$iso\n"
         )
         gpxPoints.add(Triple(location.latitude, location.longitude, location.altitude to iso))
         gpsCount++
@@ -260,8 +392,8 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
         onStats?.invoke(currentStats())
     }
 
-    private fun isoUtcNow(): String =
+    private fun isoUtcNow(date: Date = Date()): String =
         SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
-        }.format(Date())
+        }.format(date)
 }

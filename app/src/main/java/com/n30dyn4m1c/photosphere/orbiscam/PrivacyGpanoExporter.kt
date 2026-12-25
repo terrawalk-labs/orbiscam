@@ -1,8 +1,6 @@
 package com.n30dyn4m1c.photosphere.orbiscam
 
 import androidx.exifinterface.media.ExifInterface
-import com.n30dyn4m1c.photosphere.metadata.GPanoMetadata
-import com.n30dyn4m1c.photosphere.metadata.GPanoXmpInjector
 import java.io.File
 
 /**
@@ -28,33 +26,16 @@ object PrivacyGpanoExporter {
         ExifInterface.TAG_USER_COMMENT,
     )
 
-    fun exportCleanSphere(
-        sourceJpeg: File,
-        destJpeg: File,
-        widthPx: Int,
-        heightPx: Int,
-        latitude: Double? = null,
-        longitude: Double? = null,
-    ): File {
-        require(sourceJpeg.isFile) { "Source JPEG not found: ${sourceJpeg.absolutePath}" }
-        destJpeg.parentFile?.mkdirs()
+    fun exportCleanSphere(sourceJpeg: File, destJpeg: File) {
+        require(sourceJpeg.canonicalFile != destJpeg.canonicalFile)
         sourceJpeg.copyTo(destJpeg, overwrite = true)
-
-        // Strip device/personal EXIF tags and keep only optional GPS coordinates.
-        val exif = ExifInterface(destJpeg.absolutePath)
-        for (tag in STRIP_TAGS) {
-            exif.setAttribute(tag, null)
-        }
-        if (latitude != null && longitude != null) {
-            exif.setLatLong(latitude, longitude)
-        }
+        val exif = ExifInterface(destJpeg)
+        val xmp = exif.getAttributeBytes(ExifInterface.TAG_XMP)
+        for (tag in STRIP_TAGS) exif.setAttribute(tag, null)
         exif.saveAttributes()
-
-        // Re-inject lossless GPano XMP header for Google Maps / 360 viewers.
-        GPanoXmpInjector.inject(
-            destJpeg,
-            GPanoMetadata.forFullPano(widthPx, heightPx),
-        ).getOrThrow()
-        return destJpeg
+        // Never replace a partial panorama's crop and compass data with a generic full sphere.
+        val clean = ExifInterface(destJpeg)
+        check(xmp.contentEquals(clean.getAttributeBytes(ExifInterface.TAG_XMP))) { "GPano metadata changed" }
+        check(STRIP_TAGS.none { clean.hasAttribute(it) }) { "EXIF cleanup failed" }
     }
 }

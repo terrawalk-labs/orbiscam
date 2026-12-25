@@ -5,7 +5,7 @@
 1. **Scatta Foto 360°** — guida a pallini per ottenere un JPEG equirettangolare `2:1` con tag `GPano` XMP + GPS pronto per Google Maps *(tasto `←` in alto a sinistra per uscire in qualsiasi momento)*.
 2. **Visualizza Foto 360°** — apre foto sferiche salvate in OrbisCam o dalla galleria nel viewer interattivo, oppure unisce fotogrammi sparsi.
 3. **Registra Video + Sensori** — camera live + video con audio (`video.mp4`) + IMU sincronizzata (`accel.csv`, `gyro.csv`, `mag.csv`, `rotation.csv`) + GPS (`gps.csv`, `track.gpx`) + checklist sul campo + EIS off consigliato.
-4. **Calibrazione & Lenti** — rileva tutte le lenti fisiche (Ultrawide, Main, Tele, Macro, Dual-Cam), guida visiva a 12 pose con reticolo prospettico + animazione frustum e **calibrazione ChArUco OpenCV direttamente sul telefono**.
+4. **Calibrazione facoltativa** — rileva tutte le lenti fisiche (Ultrawide, Main, Tele, Macro, Dual-Cam), guida visiva a 12 pose con reticolo prospettico + animazione frustum e **calibrazione ChArUco OpenCV direttamente sul telefono**.
 
 > Le **Impostazioni** restano essenziali: ogni opzione ha un pulsante **`(i)`** che spiega ON/OFF e un pulsante **`Ripristina predefiniti`**.
 
@@ -14,7 +14,7 @@
 1. **Stampa il kit A4 al 100%** (no *Adatta alla pagina*, carta opaca su supporto rigido) — dettagli e generatore in [`calibration/README.md`](../calibration/README.md):
    - 1 foglio **ChArUco `10×7`** (`9×6` angoli interni, quadrati `25 mm`, marker `4x4_50` da `19 mm`)
    - 8 fogli **AprilTag `tag36h11`** (`160 mm`, ID `00`–`07`)
-2. **Calibra una sola volta per lente** in **Calibrazione & Lenti**: seleziona la lente fisica reale (Main/Ultrawide/Tele), scatta le 12 pose (OpenCV verifica subito quanti angoli ChArUco rileva) e premi **`Calibra lente (OpenCV)`**. Controlla l'errore **RMS** (`< 0.8 px` ottima, `0.8–1.5 px` buona). Il file `calibration.json` è compatibile con COLMAP e `unical-walk/pipeline/03_calibrate_camera.py` e viene allegato automaticamente al `session_meta.json` di ogni registrazione.
+2. **Puoi saltare C0.** Per le riprese normali basta il profilo del telefono. Per stimare focale e distorsione con OpenCV usa la guida a 12 pose, con almeno 6 foto valide per lente. La richiesta è 16:9 e il formato effettivo dipende dal dispositivo. Con RMS ≥ 1,5 px il profilo precedente resta intatto. Per misure metriche verifica la calibrazione su fotogrammi della stessa modalità video, con zoom, fuoco, stabilizzazione e ritaglio coerenti.
 3. **Foto 360° per Google Maps:** resta fermo sul punto, ruota sul posto e **tieni fermo ~0.3 s dentro ogni pallino** (finestra `2°`) finché vibra / scatta in automatico.
 4. **Video fotogrammetrico + sensori:**
    - Spunta la checklist sul campo (AprilTag fissati in piano, EIS OFF, audio ON).
@@ -47,3 +47,17 @@ adb shell am broadcast -a labs.terrawalk.orbiscam.CMD --es cmd list_lenses
 adb shell am broadcast -a labs.terrawalk.orbiscam.CMD --es cmd open_photogrammetry
 adb shell am broadcast -a labs.terrawalk.orbiscam.CMD --es cmd open_calibration
 ```
+
+
+## Interpretare le sessioni 1.2
+
+- Ogni sessione arriva direttamente in `data/captures/<sessione>/`. Le calibrazioni sono separate in `data/captures/.orbiscam_calib/`. Attendi la finalizzazione del video prima del trasferimento.
+- `session_meta.json` distingue gli intrinseci Camera2, se disponibili, dal profilo fotografico ChArUco. I coefficienti Android richiedono la convenzione e il sistema di coordinate del sensore. Il profilo fotografico è un riferimento e non viene applicato automaticamente al video.
+- `video_pts.csv` contiene i tempi di presentazione in microsecondi dei campioni video in ordine di estrazione, anche quando il codec riordina i frame. `frame_timestamps.csv` contiene i risultati Camera2 ricevuti durante la registrazione. Non unire per indice. I due conteggi possono differire. `video_start_elapsed_ns` misura la ricezione di CameraX Start. Non garantisce una sincronizzazione al millisecondo.
+- Solo con `camera_clock=elapsed_realtime` i tempi del sensore fotografico sono confrontabili direttamente con quelli IMU. Per stimare lo scarto residuo registra un movimento ben identificabile all’inizio e alla fine.
+- I sensori disponibili aggiungono `pressure.csv` (hPa), `gyro_raw.csv`, `accel_raw.csv` e `game_rotation.csv`. La frequenza dipende dal telefono. `ois_samples.csv` compare solo se la stabilizzazione ottica è consentita e la fotocamera fornisce campioni. Verifica le modalità effettive nei risultati Camera2.
+- Su gimbal richiedi EIS e OIS disattivati. Attiva il fuoco a infinito solo per soggetti lontani. In luce costante puoi bloccare esposizione e bianco dopo aver atteso la stabilizzazione dell’anteprima. In un sottopasso lascia i controlli automatici.
+
+## Posizione delle sfere
+
+Il GPS delle nuove foto 360° è facoltativo e disattivato all’installazione. Se abilitato, le coordinate e l’eventuale quota rimangono nella copia esportata anche con la rimozione dei dati personali. Il nord geografico è una stima dalla bussola corretta per la declinazione al centro iniziale della sfera. In assenza di un fix recente o di un orientamento affidabile i relativi campi vengono omessi. Controlla l’orientamento vicino a travi metalliche.

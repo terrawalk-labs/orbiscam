@@ -71,7 +71,7 @@ data class SphereDeviceProfile(
          * sensor drift, and the stitch runs at the compact 1024 → 4096 profile
          * that a mid-range chip and memory envelope can chew through.
          */
-        private val DEFAULT = SphereDeviceProfile(
+        internal val DEFAULT = SphereDeviceProfile(
             preferWidestCamera = true,
             captureMaxLongEdgePx = 4000,
             burstPerTarget = 2,

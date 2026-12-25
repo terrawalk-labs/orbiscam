@@ -15,7 +15,7 @@ class ReportTest {
 
     @Test
     fun `short names are left alone`() {
-        assertTrue(Report.redact("Frame 12 captured", listOf("Al")).contains("Al"))
+        assertTrue(Report.redact("Al captured frame 12", listOf("Al")).contains("Al"))
     }
 
     @Test

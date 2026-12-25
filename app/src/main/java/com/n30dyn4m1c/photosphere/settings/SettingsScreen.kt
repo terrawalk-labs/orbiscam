@@ -85,6 +85,11 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
 
     var infoDialog by remember { mutableStateOf<SettingInfo?>(null) }
+    var sphereGps by remember { mutableStateOf(OrbisCamPrefs.sphereGps(context)) }
+    val gpsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        sphereGps = it[android.Manifest.permission.ACCESS_FINE_LOCATION] == true
+        OrbisCamPrefs.setSphereGps(context, sphereGps)
+    }
     var stripExif by remember { mutableStateOf(OrbisCamPrefs.isStripPersonalExif(context)) }
     var disableEis by remember { mutableStateOf(OrbisCamPrefs.isDisableEis(context)) }
     var recordAudio by remember { mutableStateOf(OrbisCamPrefs.isRecordAudio(context)) }
@@ -167,6 +172,7 @@ fun SettingsScreen(
             )
             TextButton(onClick = {
                 OrbisCamPrefs.resetAllDefaults(context)
+                sphereGps = false
                 stripExif = OrbisCamPrefs.DEFAULT_STRIP_EXIF
                 disableEis = OrbisCamPrefs.DEFAULT_DISABLE_EIS
                 recordAudio = OrbisCamPrefs.DEFAULT_RECORD_AUDIO
@@ -200,8 +206,25 @@ fun SettingsScreen(
                 )
                 HorizontalDivider()
                 SettingToggleRow(
+                    icon = Icons.Outlined.Security,
+                    label = "GPS e nord geografico nelle foto 360°",
+                    checked = sphereGps,
+                    onCheckedChange = {
+                        if (it) gpsPermission.launch(arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION, android.Manifest.permission.ACCESS_FINE_LOCATION))
+                        else {
+                            sphereGps = false
+                            OrbisCamPrefs.setSphereGps(context, false)
+                        }
+                    },
+                    onInfo = {
+                        infoDialog = SettingInfo("Posizione nelle nuove sfere",
+                            "La foto condivisa rivela la posizione anche con la rimozione dei dati personali attiva. Attendi il GPS prima del primo scatto. La direzione richiede anche una bussola affidabile.")
+                    },
+                )
+                HorizontalDivider()
+                SettingToggleRow(
                     icon = Icons.Outlined.VideocamOff,
-                    label = "Disattiva EIS nei video 3D",
+                    label = "Disattiva EIS e OIS nei video 3D",
                     checked = disableEis,
                     onCheckedChange = {
                         disableEis = it
@@ -209,7 +232,7 @@ fun SettingsScreen(
                     },
                     onInfo = {
                         infoDialog = SettingInfo(
-                            "Disattiva stabilizzazione digitale (EIS)",
+                            "Disattiva stabilizzazione digitale e ottica",
                             "Per la fotogrammetria (COLMAP/OpenMVS) la stabilizzazione elettronica deforma il quadro e cambia la focale effettiva ad ogni fotogramma.\n\n• ON (consigliato col gimbal): geometria stabile e ricostruzione metrica precisa.\n• OFF: video più fluido a mano libera ma meno preciso per il 3D."
                         )
                     },
@@ -376,6 +399,7 @@ fun SettingsScreen(
         OutlinedButton(
             onClick = {
                 OrbisCamPrefs.resetAllDefaults(context)
+                sphereGps = false
                 stripExif = OrbisCamPrefs.DEFAULT_STRIP_EXIF
                 disableEis = OrbisCamPrefs.DEFAULT_DISABLE_EIS
                 recordAudio = OrbisCamPrefs.DEFAULT_RECORD_AUDIO

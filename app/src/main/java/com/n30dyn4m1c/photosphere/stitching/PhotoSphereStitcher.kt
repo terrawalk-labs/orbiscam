@@ -31,7 +31,7 @@ import kotlin.math.tan
 private const val TAG = "PhotoSphereStitcher"
 
 /** Debug-only output cap. A 4096 px sphere with 38 frames takes minutes on low-end phones. */
-private const val DEBUG_MAX_OUTPUT_WIDTH = 2048
+private const val DEBUG_MAX_OUTPUT_WIDTH = 4096
 
 /** Debug palette for [PhotoSphereStitcher.stitchPhotos]' colour-frames mode. */
 private val DEBUG_FRAME_COLORS = listOf(

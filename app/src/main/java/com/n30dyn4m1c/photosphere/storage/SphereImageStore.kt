@@ -493,6 +493,7 @@ object SphereImageStore {
         bitmap: Bitmap,
         quality: Int = SPHERE_JPEG_QUALITY,
         gpano: GPanoMetadata = GPanoMetadata.forFullPano(bitmap.width, bitmap.height),
+        location: android.location.Location? = null,
     ): StitchedSphere {
         val directory = spheresDirectory(context)
 
@@ -506,7 +507,7 @@ object SphereImageStore {
                     throw IOException("Could not encode the stitched sphere")
                 }
             }
-            stampSphereDescription(temp)
+            stampSphereDescription(temp, location)
             GPanoXmpInjector.inject(temp, gpano)
                 .onFailure { error ->
                     // Recoverable: the file is a valid 2:1 JPEG either way, it
@@ -602,9 +603,13 @@ object SphereImageStore {
      * XMP — that marker is [GPanoXmpInjector]'s job, on the same file, after
      * this pass.
      */
-    private fun stampSphereDescription(file: File) {
+    private fun stampSphereDescription(file: File, location: android.location.Location?) {
         try {
             ExifInterface(file).apply {
+                location?.let {
+                    setLatLong(it.latitude, it.longitude)
+                    if (it.hasAltitude()) setAltitude(it.altitude)
+                }
                 setAttribute(ExifInterface.TAG_SOFTWARE, "PhotoSphere")
                 setAttribute(
                     ExifInterface.TAG_IMAGE_DESCRIPTION,

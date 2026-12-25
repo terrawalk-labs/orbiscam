@@ -424,12 +424,12 @@ object NightFrameMerger {
         val mean = MatOfDouble()
         val stddev = MatOfDouble()
         Core.meanStdDev(laplacian, mean, stddev)
+        val sigma = stddev.toArray().firstOrNull() ?: 0.0
         gray.release()
         laplacian.release()
         mean.release()
         stddev.release()
-        val m = mean.toArray().firstOrNull() ?: 0.0
-        return m * m // Variance
+        return sigma * sigma
     }
 
     // =========================================================================

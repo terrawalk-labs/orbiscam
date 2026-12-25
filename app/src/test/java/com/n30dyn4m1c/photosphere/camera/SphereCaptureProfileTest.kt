@@ -63,7 +63,7 @@ class SphereCaptureProfileTest {
 
     @Test
     fun `the default device profile keeps a sane capture configuration`() {
-        val profile = SphereDeviceProfile.forDevice()
+        val profile = SphereDeviceProfile.DEFAULT
         assertTrue(profile.preferWidestCamera)
         assertTrue("capture cap ${profile.captureMaxLongEdgePx}", profile.captureMaxLongEdgePx >= 3000)
         assertTrue("burst ${profile.burstPerTarget}", profile.burstPerTarget >= 2)

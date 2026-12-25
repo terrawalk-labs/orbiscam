@@ -25,7 +25,7 @@ class OrientationSmootherTest {
     fun `a held aim converges onto the sample`() {
         val smoother = OrientationSmoother()
         smoother.update(fix(yaw = 10f))
-        val settled = (1..30).fold(fix(yaw = 10.5f)) { _, sample -> smoother.update(sample) }
+        val settled = (1..30).fold(fix(yaw = 10.5f)) { _, _ -> smoother.update(fix(yaw = 10.5f)) }
         assertEquals(10.5f, settled.yawDegrees, 0.01f)
     }
 

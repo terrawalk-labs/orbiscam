@@ -614,7 +614,7 @@ private fun EntryChooser(
                 )
             }
 
-            // 4. Calibrazione & Lenti (guida visiva scacchiera)
+            // 4. Calibrazione facoltativa (guida visiva scacchiera)
             FilledTonalButton(
                 onClick = onCalibration,
                 shape = PillShape,
@@ -630,7 +630,7 @@ private fun EntryChooser(
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Text(
-                    text = "Calibrazione & Lenti",
+                    text = "Calibrazione facoltativa",
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
@@ -796,7 +796,7 @@ private fun RequirePermissions(
  * action, when there is one, is full-width at the bottom where a thumb is.
  */
 @Composable
-private fun PermissionMessage(
+internal fun PermissionMessage(
     message: String,
     actionLabel: String?,
     onAction: (() -> Unit)?,

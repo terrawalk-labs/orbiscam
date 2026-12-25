@@ -1,5 +1,7 @@
 # OrbisCam — Kit di Calibrazione & Marker Metrizzati
 
+La calibrazione manuale è facoltativa. Il profilo C0 descrive gli scatti della lente selezionata. Zoom, messa a fuoco e ritaglio del video possono cambiare gli intrinseci effettivi.
+
 Questa cartella è la **sorgente canonica** condivisa tra **OrbisCam** (calibrazione OpenCV direttamente sul telefono) e qualsiasi progetto TerraWalk Labs (es. `unical-walk`, pipeline COLMAP / OpenMVS).
 
 ## File inclusi nel kit A4 (300 DPI)
@@ -31,5 +33,5 @@ python3 calibration/generate_print_kit.py --out ../unical-walk/data/calibration/
 1. Apri **OrbisCam → Calibrazione & Lenti**.
 2. Tocca l'icona fotocamera in alto a destra per scegliere la lente fisica (es. `Main Wide`, `Ultrawide`, `Telephoto`).
 3. Segui le **12 pose guidate** tenendo fermo il telefono: dopo ogni scatto OpenCV rileva gli angoli ChArUco (`DICT_4X4_50`) e segnala quanti ne ha trovati (ideale `>= 25/54`, minimo `6/54`).
-4. Con almeno **6 scatti validi** (meglio **12/12**), premi **`Calibra (OpenCV)`**: l'app calcola `camera_matrix_K`, coefficienti di distorsione e `colmap_params`, verifica l'errore **RMS** (`< 0.8 px` ottima, `0.8–1.5 px` buona) e salva `calibration.json` compatibile al 100% con `unical-walk/pipeline/03_calibrate_camera.py` (`schema_version: 1.1.0`).
+4. Con almeno **6 scatti validi** (meglio **12/12**), premi **`Calibra (OpenCV)`**: l'app calcola `camera_matrix_K`, coefficienti di distorsione e `colmap_params`, verifica l'errore **RMS** (`< 0.8 px` ottima, `0.8–1.5 px` buona) e salva `calibration.json` per il confronto con `unical-walk/pipeline/03_calibrate_camera.py` (`schema_version: 1.1.0`).
 5. Ogni registrazione video successiva incorpora automaticamente quella calibrazione dentro `session_meta.json`.

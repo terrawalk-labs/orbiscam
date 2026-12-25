@@ -6,21 +6,14 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.test.rule.GrantPermissionRule
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/**
- * Instrumented UI tests for the app shell: the permission gate and the capture
- * screen's camera-independent chrome.
- *
- * The camera itself is deliberately not exercised — the bind needs a real (or
- * emulated) lens and the gate and HUD state machines are the parts unit tests
- * cannot reach. The capture screen's welcome card, scope selector and progress
- * pill render before and regardless of the bind, so they are what is asserted.
- */
+/** Capture starts from the Italian mode chooser. */
 @RunWith(AndroidJUnit4::class)
 class MainActivityUiTest {
 
@@ -32,31 +25,29 @@ class MainActivityUiTest {
         GrantPermissionRule.grant(Manifest.permission.CAMERA)
 
     @Test
-    fun grantedCamera_reachesTheCaptureScreen() {
-        // The welcome card is the capture screen's front door and shows before
-        // the camera bind resolves (or fails) — the gate already passed.
-        composeRule.onNodeWithText("Capture your sphere").assertIsDisplayed()
-
-        // Dismissing the card exposes the capture chrome.
-        composeRule.onNodeWithText("Start capturing").performClick()
-        composeRule.onNodeWithText("Sphere").assertIsDisplayed()
-        composeRule.onNodeWithText("Horizon ring").assertIsDisplayed()
+    fun calibrationGuideAdvancesAndReturns() {
+        composeRule.onNodeWithText("Calibrazione facoltativa").performClick()
+        composeRule.onNodeWithText("1/12", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Successiva").performClick()
+        composeRule.onNodeWithText("2/12", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Precedente").performClick()
+        composeRule.onNodeWithText("1/12", substring = true).assertIsDisplayed()
     }
+}
+
+@RunWith(AndroidJUnit4::class)
+class PermissionMessageTest {
+    @get:Rule val composeRule = createComposeRule()
 
     @Test
-    fun deniedCamera_showsTheRationaleGate() {
-        // Take the permission away (a previous test may have granted it), then
-        // start the activity fresh so the gate re-evaluates.
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        instrumentation.uiAutomation.executeShellCommand(
-            "pm revoke ${composeRule.activity.packageName} android.permission.CAMERA"
-        )
-        composeRule.activityRule.scenario.recreate()
-
-        // The gate's first state is the rationale screen; the system's own
-        // request dialog may be layered on top of it, but the app's hierarchy
-        // still contains the gate's copy of this title.
+    fun rationaleOffersRetry() {
+        // Revoking CAMERA from inside an instrumented activity kills the test process.
+        var retried = false
+        composeRule.setContent {
+            PermissionMessage("Camera required", "Grant access", { retried = true })
+        }
         composeRule.onNodeWithText("Camera access needed").assertIsDisplayed()
-        composeRule.onNodeWithText("Grant access").assertIsDisplayed()
+        composeRule.onNodeWithText("Grant access").performClick()
+        composeRule.runOnIdle { check(retried) }
     }
 }

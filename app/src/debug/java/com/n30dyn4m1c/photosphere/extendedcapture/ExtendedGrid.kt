@@ -4,7 +4,6 @@ import com.n30dyn4m1c.photosphere.camera.FieldOfView
 import com.n30dyn4m1c.photosphere.camera.SphereTarget
 import com.n30dyn4m1c.photosphere.camera.SphereTargetPlan
 import com.n30dyn4m1c.photosphere.orbit.wrapDelta
-import com.n30dyn4m1c.photosphere.util.Logging
 import kotlin.math.abs
 
 /*
@@ -100,10 +99,6 @@ fun extendedReferencePlan(startYawDegrees: Float = 0f): SphereTargetPlan {
         rings += start..targets.lastIndex
     }
     val plan = SphereTargetPlan(targets, rings)
-    Logging.i(
-        "Extended reference plan: ${plan.size} targets, ${plan.rings.size} rings, " +
-            "start yaw $startYawDegrees",
-    )
     return plan
 }
 

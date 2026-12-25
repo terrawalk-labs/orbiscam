@@ -44,8 +44,10 @@ data class GPanoMetadata(
     val projectionType: String = PROJECTION_EQUIRECTANGULAR,
     /** Whether viewers should open this in a pannable sphere viewer. */
     val usePanoramaViewer: Boolean = true,
+    val poseHeadingDegrees: Double? = null,
 ) {
     init {
+        require(poseHeadingDegrees == null || (poseHeadingDegrees >= 0 && poseHeadingDegrees < 360))
         require(fullPanoWidthPixels > 0 && fullPanoHeightPixels > 0) {
             "full pano must have area, was ${fullPanoWidthPixels}x$fullPanoHeightPixels"
         }
@@ -297,6 +299,7 @@ object GPanoXmpInjector {
         append("        xmlns:GPano=\"$GPANO_NAMESPACE\"\n")
         append("        GPano:UsePanoramaViewer=\"${metadata.usePanoramaViewer.asXmpBoolean()}\"\n")
         append("        GPano:ProjectionType=\"${metadata.projectionType.escapeXmlAttribute()}\"\n")
+        metadata.poseHeadingDegrees?.let { append("        GPano:PoseHeadingDegrees=\"$it\"\n") }
         append("        GPano:FullPanoWidthPixels=\"${metadata.fullPanoWidthPixels}\"\n")
         append("        GPano:FullPanoHeightPixels=\"${metadata.fullPanoHeightPixels}\"\n")
         append(

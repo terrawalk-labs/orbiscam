@@ -281,6 +281,11 @@ fun PhotoSphereCameraScreen(
         }
     }
 
+    val geotag = remember(context) { SphereGeotag(context) }
+    DisposableEffect(geotag) {
+        geotag.start(context)
+        onDispose { geotag.stop() }
+    }
     val tracker = rememberOrientationTracker()
     // Held as a State rather than read with `by`: touching `.value` here would
     // recompose the whole screen at the sensor's rate. Only the overlay's draw
@@ -959,6 +964,7 @@ fun PhotoSphereCameraScreen(
                     // were shot against.
                     val startYaw =
                         if (planStartYawDegrees.isNaN()) yawNow else planStartYawDegrees
+                    if (planStartYawDegrees.isNaN()) geotag.anchor()
                     planStartYawDegrees = startYaw
                     val plan = if (BuildConfig.DEBUG) {
                         DebugTargetPlans.fullSphere(currentFieldOfView, startYaw = startYaw)
@@ -1307,7 +1313,8 @@ fun PhotoSphereCameraScreen(
                                         centerLongitudeDegrees = 0f,
                                         latitudeSpanDegrees = latitudeSpanDegrees,
                                         centerLatitudeDegrees = 0f,
-                                    ),
+                                    ).copy(poseHeadingDegrees = geotag.heading()),
+                                    location = geotag.location,
                                 )
                                     .copy(
                                         diagnostics = stitchDiagnostics(

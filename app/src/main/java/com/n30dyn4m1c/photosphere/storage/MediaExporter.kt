@@ -1,6 +1,8 @@
 package com.n30dyn4m1c.photosphere.storage
 import com.n30dyn4m1c.photosphere.util.Logging
 
+import com.n30dyn4m1c.photosphere.orbiscam.OrbisCamPrefs
+import com.n30dyn4m1c.photosphere.orbiscam.PrivacyGpanoExporter
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -32,7 +34,7 @@ private const val TAG = Logging.TAG
  * and every gallery app, backup service and share target on the device can see
  * them.
  *
- * **The JPEG is copied byte for byte.** It is not decoded, re-compressed or
+ * The JPEG scan is copied byte for byte after optional EXIF cleanup. It is not decoded, re-compressed or
  * re-encoded, which is what keeps [com.n30dyn4m1c.photosphere.metadata.GPanoXmpInjector]'s
  * XMP packet intact — a re-encode would drop the metadata and the gallery would
  * show a wide flat picture instead of a pannable sphere.
@@ -100,13 +102,23 @@ object MediaExporter {
         width: Int? = null,
         height: Int? = null,
         dispatcher: CoroutineDispatcher = Dispatchers.IO,
+        panorama: Boolean = true,
     ): Result<ExportedPanorama> = withContext(dispatcher + NonCancellable) {
         runCatching {
             if (!source.isFile) throw IOException("${source.name} is not there to export")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                exportPending(context, source, displayName, width, height)
-            } else {
-                exportLegacy(context, source, displayName, width, height)
+            val temp = if (panorama && OrbisCamPrefs.isStripPersonalExif(context)) {
+                File.createTempFile("sphere_clean_", ".jpg", context.cacheDir)
+            } else null
+            try {
+                if (temp != null) PrivacyGpanoExporter.exportCleanSphere(source, temp)
+                val jpeg = temp ?: source
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    exportPending(context, jpeg, displayName, width, height)
+                } else {
+                    exportLegacy(context, jpeg, displayName, width, height)
+                }
+            } finally {
+                temp?.delete()
             }
         }.onFailure { error ->
             Logging.e("Could not export ${source.name} to $RELATIVE_PATH", error)
@@ -135,7 +147,7 @@ object MediaExporter {
             var saved = 0
             sources.forEachIndexed { position, source ->
                 if (BuildConfig.DEBUG) verifyFrameMetadata(source)
-                export(context, source, displayName = frameDisplayName(source, position))
+                export(context, source, displayName = frameDisplayName(source, position), panorama = false)
                     .getOrThrow()
                 saved++
             }
