@@ -1,5 +1,7 @@
 # OrbisCam — Guida Completa
 
+Per controllare una registrazione dal computer vedi [prove sullo Xiaomi 11T Pro e comandi di verifica](../device-profiles/xiaomi-11t-pro/README.md).
+
 ## Le 4 schermate dalla Home
 
 1. **Scatta Foto 360°** — guida a pallini per ottenere un JPEG equirettangolare `2:1` con tag `GPano` XMP + GPS pronto per Google Maps *(tasto `←` in alto a sinistra per uscire in qualsiasi momento)*.
