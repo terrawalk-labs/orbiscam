@@ -173,6 +173,8 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
             CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
         meta = JSONObject().apply {
             put("camera_id", cameraId)
+            optics[CameraCharacteristics.SENSOR_ORIENTATION]?.let { put("sensor_orientation_deg", it) }
+            optics[CameraCharacteristics.LENS_FACING]?.let { put("lens_facing", it) }
             put("focus_infinity_requested", infinityRequested)
             put("ae_awb_lock_requested", lockRequested)
             put("camera_clock", if (realtimeCamera) "elapsed_realtime" else "unknown")
