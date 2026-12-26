@@ -448,22 +448,10 @@ fun PhotoSphereCameraScreen(
     var cameraError by remember { mutableStateOf<String?>(null) }
     var bindAttempt by remember { mutableIntStateOf(0) }
 
-    // Lens model defaults. The sensor poses + pinhole combination is the
-    // reliable core of the stitch; pose refinement can move frames off the
-    // sensor's accurate answer when the scene has parallax (a body-swivel
-    // capture of a close scene breaks the pure-rotation feature model), so it
-    // starts OFF. The debug toggles let the two optional stages be switched
-    // back on to compare.
+    // Geometry is constrained by the sensor and verified against overlapping JPEGs.
     var distortionEnabled by remember { mutableStateOf(false) }
-    var refinementEnabled by remember { mutableStateOf(false) }
-    // Debug: how overlaps resolve — the wide cross-fade, the graph-cut
-    // carving, or winner-takes-all by optical-centre closeness. Cycles
-    // off -> carve -> winner, the sharpness comparison for the same frames.
-    // Debug builds default to the crisp winner-takes-all seam, the same rule
-    // the local Blender room test uses. Release keeps the shipped blend.
-    var seamMode by remember {
-        mutableStateOf(if (BuildConfig.DEBUG) SeamMode.WinnerTakeAll else SeamMode.Blend)
-    }
+    var refinementEnabled by remember { mutableStateOf(true) }
+    var seamMode by remember { mutableStateOf(SeamMode.WinnerTakeAll) }
     // Debug A/B: mask grid nodes whose covering frames disagree past a
     // threshold, so the seam is not pulled by anything that moved between
     // two frames of the overlap.
@@ -476,7 +464,7 @@ fun PhotoSphereCameraScreen(
     var graphSelectionEnabled by remember { mutableStateOf(false) }
     // Debug A/B: APAP-lite local alignment meshes, one per frame, absorbing
     // the parallax residual the global pose solve leaves behind.
-    var warpEnabled by remember { mutableStateOf(false) }
+    var warpEnabled by remember { mutableStateOf(true) }
     // Debug A/B: seam cost in OKLab instead of RGB (pano-blend's seam cost),
     // so the cut reads through exposure differences rather than channel sums.
     var perceptualSeamEnabled by remember { mutableStateOf(false) }
@@ -770,7 +758,8 @@ fun PhotoSphereCameraScreen(
                 setSurfaceProvider(previewView.surfaceProvider)
             }
         val capture = ImageCapture.Builder()
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .setJpegQuality(95)
             // Frames are stitched, so a flash firing on some of them would leave
             // seams no amount of blending can hide.
             .setFlashMode(ImageCapture.FLASH_MODE_OFF)
@@ -976,29 +965,18 @@ fun PhotoSphereCameraScreen(
                         )
                     }
                     Logging.i("Plan laid: startYaw=${startYaw.roundToInt()}° targets=${plan.size} type=${if (BuildConfig.DEBUG) DebugTargetPlans.getSavedType(context).label else captureScope}")
-                    if (BuildConfig.DEBUG) {
-                        // The same numbers, baked into each frame's EXIF
-                        // comment as well as the session sidecar, so the
-                        // offline stitcher reads the calibration off the
-                        // JPEG itself. Debug only: the release comment
-                        // shape stays exactly what the importer parses.
-                        buffer.debugCaptureFovDegrees = floatArrayOf(
-                            currentFieldOfView.horizontalDegrees,
-                            currentFieldOfView.verticalDegrees,
-                        )
-                        // Sidecar for the offline Python stitcher: the FOV, the
-                        // rotation and the plan live here so the laptop tool
-                        // never has to guess them from the JPEGs alone.
-                        SphereImageStore.writeDebugCaptureSummary(
-                            context = context,
-                            sessionId = buffer.sessionId.value,
-                            horizontalFovDegrees = currentFieldOfView.horizontalDegrees,
-                            verticalFovDegrees = currentFieldOfView.verticalDegrees,
-                            portraitRotationDegrees = optics.portraitRotationDegrees,
-                            planType = DebugTargetPlans.getSavedType(context).name,
-                            targetCount = plan.size,
-                        )
-                    }
+                    buffer.debugCaptureFovDegrees = floatArrayOf(
+                        currentFieldOfView.horizontalDegrees, currentFieldOfView.verticalDegrees,
+                    )
+                    SphereImageStore.writeDebugCaptureSummary(
+                        context = context,
+                        sessionId = buffer.sessionId.value,
+                        horizontalFovDegrees = currentFieldOfView.horizontalDegrees,
+                        verticalFovDegrees = currentFieldOfView.verticalDegrees,
+                        portraitRotationDegrees = optics.portraitRotationDegrees,
+                        planType = if (BuildConfig.DEBUG) DebugTargetPlans.getSavedType(context).name else captureScope.name,
+                        targetCount = plan.size,
+                    )
                     plan
                 },
             )
@@ -1102,7 +1080,7 @@ fun PhotoSphereCameraScreen(
 
     // Straight from the buffer, so a marker turns green the moment its frame
     // lands rather than on the next sensor sample.
-    val capturedIndices = remember(bufferedFrames) { bufferedFrames.mapTo(HashSet()) { it.index } }
+    val capturedIndices = run.captured
 
     /**
      * Saves every buffered frame as its own gallery photo, after asking.
@@ -1509,7 +1487,7 @@ fun PhotoSphereCameraScreen(
                 // is worth keeping is the user's call, made on the result
                 // screen; the button's job is not to stand between them and it.
                 canStitch = bufferedFrames.size >= PhotoSphereStitcher.MIN_FRAMES &&
-                    stitchJob == null,
+                    stitchJob == null && !run.isCapturing && run.retakeIndex == null,
                 onFinish = { startStitch() },
                 onRestart = {
                     scope.launch {
@@ -1531,6 +1509,17 @@ fun PhotoSphereCameraScreen(
                 // vanished on every one of thirty-odd captures would read as a
                 // glitch.
                 undoEnabled = !run.isCapturing,
+                retaking = run.retakeIndex != null,
+                onRetake = {
+                    scope.launch {
+                        if (coordinator.toggleRetake(orientationState.value)) {
+                            isHolding = false
+                            alignment = AlignmentState()
+                        } else {
+                            android.widget.Toast.makeText(context, R.string.retake_aim, android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
                 onUndo = {
                     scope.launch {
                         val undone = coordinator.undo { buffer.undoLastFrame()?.index }
@@ -1746,6 +1735,8 @@ fun CaptureHud(
     canUndo: Boolean,
     undoEnabled: Boolean,
     onUndo: () -> Unit,
+    retaking: Boolean,
+    onRetake: () -> Unit,
     captureScope: SphereCaptureScope?,
     canChangeScope: Boolean,
     onScopeChange: ((SphereCaptureScope) -> Unit)?,
@@ -1839,7 +1830,15 @@ fun CaptureHud(
                 .align(Alignment.TopStart)
                 .padding(start = 20.dp, top = 22.dp),
         ) {
-            UndoButton(onUndo = onUndo, enabled = undoEnabled)
+            Column {
+                UndoButton(onUndo = onUndo, enabled = undoEnabled && !retaking)
+                Surface(shape = MaterialTheme.shapes.medium, color = Color.Black.copy(alpha = 0.65f)) {
+                    TextButton(onClick = onRetake, enabled = undoEnabled) {
+                        Text(stringResource(if (retaking) R.string.retake_cancel else R.string.retake_here),
+                            color = Color.White, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
         }
 
         // The sound-guidance toggle: beeps, dwell haptics and spoken target
@@ -2790,7 +2789,7 @@ fun captureHint(    isSensorAvailable: Boolean,
  * frame belongs, which is worth far more than the couple of milliseconds it
  * costs here.
  *
- * With [burstPerTarget] > 1 the target is shot [burstPerTarget] times at the
+ * With [burstPerTarget] > 1 the target is shot up to [burstPerTarget] times at the
  * same locked settings and the sharpest of the burst is kept. The losers are
  * deleted in [ImageBufferManager.commitBestFrame], so the session still holds
  * one file per index. A frame halfway through its burst that fails leaves the
@@ -2806,11 +2805,8 @@ suspend fun ImageCapture.saveFrame(
     burstPerTarget: Int,
 ): Result<File> {
     val requests = try {
-        if (burstPerTarget > 1) {
-            buffer.reserveBurstFrames(index, burstPerTarget)
-        } else {
-            listOf(buffer.reserveFrame(index))
-        }
+        // A single-shot retake must also leave the canonical JPEG intact on failure.
+        buffer.reserveBurstFrames(index, burstPerTarget.coerceAtLeast(1))
     } catch (e: Exception) {
         return Result.failure(e)
     }
@@ -2821,22 +2817,36 @@ suspend fun ImageCapture.saveFrame(
         // only the moment before the first one: a hand that eases off after
         // the first flash would otherwise put the second or third shot on the
         // sphere where the first was aimed — a misplaced frame no blend hides.
-        val shotOrientations = requests.map { request ->
+        val shotOrientations = mutableListOf<OrientationData>()
+        var bestIndex = 0
+        var bestScore = -1f
+        for ((i, request) in requests.withIndex()) {
             var atShutter: OrientationData? = null
-            takePictureTo(context, request.outputOptions) {
-                atShutter = currentOrientation()
+            try {
+                takePictureTo(context, request.outputOptions) { atShutter = currentOrientation() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (bestScore <= 0f) throw e
+                Logging.w("Keeping an earlier burst candidate", e)
+                break
             }
-            shotPose(dwellOrientation, atShutter ?: currentOrientation())
-        }
-
-        val bestIndex = if (burstPerTarget > 1) {
-            // Scoring decodes each candidate, which is cheap next to the captures
-            // that just ran but is still real work — keep it off the main thread.
-            withContext(Dispatchers.Default) {
-                SharpnessSelection.sharpestIndex(requests.map { it.file })
+            val pose = shotPose(dwellOrientation, atShutter ?: currentOrientation())
+            shotOrientations += pose
+            if (requests.size == 1) break
+            val score = withContext(Dispatchers.Default) { SharpnessSelection.laplacianVarianceOf(request.file) }
+            // Never replace an on-target shot with a sharper image of the
+            // next subject if the user started turning during the burst.
+            if (i > 0 && bestScore > 0f && shotOrientations[bestIndex] === dwellOrientation &&
+                pose !== dwellOrientation
+            ) break
+            if (score > bestScore) {
+                bestIndex = i
+                bestScore = score
             }
-        } else {
-            0
+            // High detail AND still at the original aim. Flat surfaces and
+            // uncertain poses keep the full burst for comparison.
+            if (score >= 120f && pose === dwellOrientation && atShutter?.hasFix == true) break
         }
 
         // A null commit means the frame belonged to a session that has since

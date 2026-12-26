@@ -67,6 +67,7 @@ object LocalWarp {
             rowPx: Double,
             widthPx: Double,
             heightPx: Double,
+            out: FloatArray = FloatArray(2),
         ): FloatArray {
             val u = columnPx / max(1.0, widthPx) * columns - 0.5
             val v = rowPx / max(1.0, heightPx) * rows - 0.5
@@ -74,8 +75,8 @@ object LocalWarp {
             val fx = u - x0
             val y0 = Math.floor(v).toInt()
             val fy = v - y0
-            x0 = min(max(x0, 0), columns - 1)
             val x1 = min(max(x0 + 1, 0), columns - 1)
+            x0 = min(max(x0, 0), columns - 1)
             val rowA = min(max(y0, 0), rows - 1)
             val rowB = min(max(y0 + 1, 0), rows - 1)
             val a = rowA * columns
@@ -92,7 +93,9 @@ object LocalWarp {
                 corrections[i10] * w10 + corrections[i11] * w11
             val dy = corrections[i00 + 1] * w00 + corrections[i01 + 1] * w01 +
                 corrections[i10 + 1] * w10 + corrections[i11 + 1] * w11
-            return floatArrayOf(dx.toFloat(), dy.toFloat())
+            out[0] = dx.toFloat()
+            out[1] = dy.toFloat()
+            return out
         }
     }
 

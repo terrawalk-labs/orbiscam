@@ -348,7 +348,7 @@ internal object SeamFinder {
             labels, gridWidth, gridHeight, halfWidth,
             wrapLongitude = longitudeSpanDegrees >= 360f,
         )
-        return SeamWeights(gridWidth, gridHeight, scale, labels, loserLabel, loserWeight)
+        return SeamWeights(gridWidth, gridHeight, scale, labels, loserLabel, loserWeight, longitudeSpanDegrees >= 360f)
     }
 
     /**
@@ -441,7 +441,7 @@ internal object SeamFinder {
             labels, gridWidth, gridHeight, halfWidth,
             wrapLongitude = longitudeSpanDegrees >= 360f,
         )
-        return SeamWeights(gridWidth, gridHeight, scale, labels, loserLabel, loserWeight)
+        return SeamWeights(gridWidth, gridHeight, scale, labels, loserLabel, loserWeight, longitudeSpanDegrees >= 360f)
     }
 
     /**

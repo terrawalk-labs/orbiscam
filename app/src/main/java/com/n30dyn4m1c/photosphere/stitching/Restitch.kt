@@ -121,6 +121,7 @@ suspend fun restitchSphere(
         // change is better alignment where the features agree. The standard
         // capture path and the other styles keep sensor poses.
         useRefinement = params.useRefinement || style == StitchStyle.Careful,
+        localWarpAlignment = params.useRefinement || style == StitchStyle.Careful,
         seamMode = style.seamMode,
         debugColorFrames = params.debugColors,
         longitudeSpanDegrees = 360f,

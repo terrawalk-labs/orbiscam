@@ -419,4 +419,27 @@ class SphereCaptureCoordinatorTest {
         coordinator.feed(0f, 301L)
         assertTrue(coordinator.feed(0f, 601L) is CaptureDecision.Capture)
     }
+
+    @Test
+    fun `retake after completion preserves original on failure or cancellation`() = runTest {
+        val c = coordinator()
+        buffered.addAll(listOf(0, 1, 2))
+        c.feed(0f, 0)
+        assertFalse(c.toggleRetake(sample(45f)))
+        assertTrue(c.toggleRetake(sample(90f)))
+        assertFalse(c.guidance.value.isComplete)
+        assertEquals(1, c.guidance.value.retakeIndex)
+        c.feed(90f, 100)
+        val shot = c.feed(90f, 500) as CaptureDecision.Capture
+        assertEquals(1, shot.index)
+        assertFalse(c.toggleRetake(sample(90f)))
+        assertTrue(c.onCaptureFailed(shot.token))
+        assertTrue(c.toggleRetake(sample(90f)))
+        assertTrue(c.guidance.value.isComplete)
+        assertTrue(c.toggleRetake(sample(0f)))
+        c.feed(0f, 600)
+        assertTrue(c.land(c.feed(0f, 1000) as CaptureDecision.Capture))
+        assertNull(c.guidance.value.retakeIndex)
+        assertTrue(c.guidance.value.isComplete)
+    }
 }

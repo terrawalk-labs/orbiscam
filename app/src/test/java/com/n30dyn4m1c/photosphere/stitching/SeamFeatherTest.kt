@@ -90,8 +90,9 @@ class SeamFeatherTest {
         assertEquals(0.25f, seams.weightFor(0, 0, 3, sourceScale = 1), 1e-6f)
         // A frame that is neither winner nor loser contributes nothing.
         assertEquals(0f, seams.weightFor(2, 0, 0, sourceScale = 1), 1e-6f)
-        // Level 1 halves the coordinates: (1, 1) at level 1 is (2, 2) at level 0,
-        // which is the right block.
-        assertEquals(1f, seams.weightFor(1, 1, 1, sourceScale = 2), 1e-6f)
+        // Halfway between centres, the two weights interpolate across the cut.
+        assertEquals(0.625f, seams.weightFor(1, 1, 1, sourceScale = 2), 1e-6f)
+        val wrapped = SeamWeights(2, 1, 2, seams.labelMap, seams.loserLabel, seams.loserWeight, true)
+        assertEquals(0.625f, wrapped.weightFor(1, 0, 0, 1), 1e-6f)
     }
 }

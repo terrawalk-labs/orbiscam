@@ -28,6 +28,7 @@ internal class SeamWeights(
     val labelMap: IntArray,
     val loserLabel: IntArray,
     val loserWeight: FloatArray,
+    val wrapLongitude: Boolean = false,
 ) {
     init {
         require(gridWidth > 0 && gridHeight > 0) { "seam grid must have extent" }
@@ -38,23 +39,30 @@ internal class SeamWeights(
         }
     }
 
-    /**
-     * The blend weight of [frameIndex] at one pixel of a pyramid level.
-     *
-     * [levelRow]/[levelCol] are coordinates in the level's own canvas (the
-     * renderer's banded accumulation), so [sourceScale] (`2^level`) brings them
-     * back to level-0 pixels before the grid lookup.
-     */
+    private fun sample(index: Int, frame: Int): Float = when (frame) {
+        labelMap[index] -> 1f
+        loserLabel[index] -> loserWeight[index]
+        else -> 0f
+    }
+
+    /** Evaluate the mask between cell centres, including the 360° meridian. */
     fun weightFor(frameIndex: Int, levelRow: Int, levelCol: Int, sourceScale: Int): Float {
-        val row0 = levelRow * sourceScale
-        val col0 = levelCol * sourceScale
-        val gridRow = (row0 / scale).coerceIn(0, gridHeight - 1)
-        val gridCol = (col0 / scale).coerceIn(0, gridWidth - 1)
-        val index = gridRow * gridWidth + gridCol
-        val winner = labelMap[index]
-        if (winner == frameIndex) return 1f
-        if (loserLabel[index] == frameIndex) return loserWeight[index]
-        return 0f
+        val x = levelCol * sourceScale - scale / 2
+        val y = levelRow * sourceScale - scale / 2
+        val left = if (x < 0) -1 else x / scale
+        val top = if (y < 0) -1 else y / scale
+        val x0 = if (left < 0 && wrapLongitude) gridWidth - 1 else left.coerceIn(0, gridWidth - 1)
+        val x1 = if (left + 1 >= gridWidth && wrapLongitude) 0 else min(left + 1, gridWidth - 1)
+        val row0 = top.coerceIn(0, gridHeight - 1) * gridWidth
+        val row1 = min(top + 1, gridHeight - 1) * gridWidth
+        val a = sample(row0 + x0, frameIndex)
+        val b = sample(row0 + x1, frameIndex)
+        val c = sample(row1 + x0, frameIndex)
+        val d = sample(row1 + x1, frameIndex)
+        if (a == b && a == c && a == d) return a
+        val u = (x - left * scale).toFloat() / scale
+        val v = (y - top * scale).toFloat() / scale
+        return (a + u * (b - a)) * (1f - v) + (c + u * (d - c)) * v
     }
 }
 

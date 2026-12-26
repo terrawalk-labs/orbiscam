@@ -202,11 +202,11 @@ internal object SeamSolver {
         alpha: Int,
         wrapLongitude: Boolean = false,
     ): Boolean {
-        // Nodes that may move: exactly those [alpha] covers.
+        // Pixels already owned by alpha cannot change in this move.
         val active = BooleanArray(grid.nodeCount)
         var anyActive = false
         for (n in 0 until grid.nodeCount) {
-            if (grid.nodeLabelCount[n] == 0) continue
+            if (grid.nodeLabelCount[n] == 0 || labels[n] == alpha) continue
             val off = grid.offsets[n]
             for (j in 0 until grid.nodeLabelCount[n]) {
                 if (grid.nodeLabels[off + j] == alpha) {
@@ -244,6 +244,11 @@ internal object SeamSolver {
         val alphaColor = FloatArray(grid.nodeCount * 3)
         for (n in 0 until grid.nodeCount) {
             if (grid.nodeLabelCount[n] == 0) continue
+            // Only active vertices and their one-pixel boundary enter an edge term.
+            if (!active[n] && !(n >= grid.width && active[n-grid.width]) &&
+                !(n + grid.width < grid.nodeCount && active[n+grid.width]) &&
+                !(n > 0 && active[n-1]) && !(n+1 < grid.nodeCount && active[n+1]) &&
+                !(wrapLongitude && (n % grid.width == 0 || n % grid.width == grid.width-1))) continue
             colorOf(grid, n, labels[n], curColor, n * 3)
             colorOf(grid, n, alpha, alphaColor, n * 3)
         }

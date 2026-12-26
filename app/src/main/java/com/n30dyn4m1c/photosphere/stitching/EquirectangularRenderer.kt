@@ -37,30 +37,10 @@ internal class PreparedFrame(
  * through by depth, which gives the pixel of the frame that looked at it — the
  * inverse of the projection the lens performed. `remap` then does the sampling.
  *
- * Where frames overlap, the result is a multi-band blend rather than whichever
- * frame was painted last. The feather weight becomes each frame's mask, and the
- * mask and the frame are each split into a Laplacian/Gaussian pyramid: fine
- * detail is faded across a narrow cross-fade, broad illumination across a wide
- * one, so a seam that survives one band does not survive the one that carried
- * it. See [MultibandBlender] for the maths.
- *
- * With a [SeamWeights] assignment the per-pixel feather is replaced by the seam
- * weights: the winning frame of each pixel contributes at full strength and
- * every other frame contributes nothing, except for a few pixels either side of
- * each cut where the loser's contribution ramps in — seam carving, with the
- * multi-band machinery left to handle the narrow transition. Outside an overlap
- * the weights are still all on one frame, so single-coverage detail comes
- * through untouched either way. See [SeamFinder].
- *
- * **Memory.** A 4096-wide canvas needs 100 MB of float accumulator if it is
- * held all at once, which is exactly the kind of allocation that ends a stitch
- * on a mid-range phone. Every level is therefore built in horizontal bands:
- * only the band being accumulated exists in float, and each frame contributes
- * through the intersection of the band with its own footprint. The coarser
- * levels, which carry the wide cross-fade, live in mats a fraction of the
- * canvas. The total work is unchanged — every frame still touches each of its
- * pixels once at every level — but the peak is tens of megabytes rather than a
- * hundred.
+ * With seams, full-resolution bands carry detail from the selected shots.
+ * A reduced canvas supplies the difference between feathered and cut lighting.
+ * Without seams, a single pass feathers all overlaps. Only a horizontal strip
+ * needs floating-point storage at full resolution.
  */
 internal object EquirectangularRenderer {
 
@@ -140,96 +120,67 @@ internal object EquirectangularRenderer {
         // tens of megabytes of float array per band across forty frames.
         val scratch = SegmentScratch()
 
-        // Progress is reported in roughly uniform units: one per coarse level,
-        // one per band of the coarsest two levels' reconstruction. The single
-        // level below, if there is one, just swaps the units.
-        val levelCount = MultibandBlender.levelCountFor(canvasHeight)
-        val levelOneBandCount = if (levelCount >= 3) {
-            val heightOne = MultibandBlender.levelSize(canvasWidth, canvasHeight, 1).second
-            (heightOne + BAND_HEIGHT - 1) / BAND_HEIGHT
-        } else 0
+        // A two-band blend: take fine detail from the cut and illumination
+        // from the overlap. Intermediate normalized Gaussians would cancel.
+        val scale = 16
         val levelZeroBandCount = (canvasHeight + BAND_HEIGHT - 1) / BAND_HEIGHT
-        val progressTotal = (levelCount - 1) + levelOneBandCount + levelZeroBandCount
+        val progressTotal = levelZeroBandCount + if (seams == null) 0 else 2
         var progressDone = 0
 
-        // The coarse accumulator chain and the level-one accumulator are owned
-        // at this scope, not inside the happy path, so a render that fails
-        // midway can still release every pyramid mat the happy path had not
-        // got to (see the catch below). Mat.release is idempotent: releasing
-        // an accumulator the happy path already released — or one it aliases
-        // (`levelOneAcc` is `acc` on a two-level canvas) — is safe.
-        val coarse = ArrayList<MultibandBlender.PyramidLevel>(levelCount - 1)
-        var acc: Mat? = null
-        var levelOneAcc: Mat? = null
+        fun base(mask: SeamWeights?): Mat {
+            checkCancelled()
+            val width = (canvasWidth + scale - 1) / scale
+            val height = (canvasHeight + scale - 1) / scale
+            val color = Mat.zeros(height, width, CvType.CV_32FC3)
+            val weight = Mat.zeros(height, width, CvType.CV_32FC1)
+            try {
+                accumulateLevel(
+                    frames = frames, colorSum = color, weightSum = weight,
+                    canvasWidth = width, canvasHeight = height, bandTop = 0, bandHeight = height,
+                    sourceScale = scale, gains = gains, gainFields = gainFields,
+                    seams = mask, localWarps = localWarps, pivotRatio = pivotRatio,
+                    longitudeSpanDegrees = longitudeSpanDegrees, centerLongitudeDegrees = centerLongitudeDegrees,
+                    latitudeSpanDegrees = latitudeSpanDegrees, centerLatitudeDegrees = centerLatitudeDegrees,
+                    scratch = scratch,
+                )
+                onBandComplete(++progressDone, progressTotal)
+                return MultibandBlender.normalizeColor(color, weight)
+            } finally {
+                color.release()
+                weight.release()
+            }
+        }
 
+        var bias: Mat? = null
         try {
-            if (levelCount <= 1) {
-                // Degenerate canvas (shorter than the coarsest band): the
-                // multi-band split has nowhere to go, so this is the plain
-                // normalised mean the blend reduces to with a single level.
-                for (band in 0 until levelZeroBandCount) {
-                    checkCancelled()
-                    val bandTop = band * BAND_HEIGHT
-                    val bandHeight = min(BAND_HEIGHT, canvasHeight - bandTop)
-                    val color = Mat.zeros(bandHeight, canvasWidth, CvType.CV_32FC3)
-                    val weight = Mat.zeros(bandHeight, canvasWidth, CvType.CV_32FC1)
-                    try {
-                        accumulateLevel(
-                            frames = frames,
-                            colorSum = color,
-                            weightSum = weight,
-                            canvasWidth = canvasWidth,
-                            canvasHeight = canvasHeight,
-                            bandTop = bandTop,
-                            bandHeight = bandHeight,
-                            sourceScale = 1,
-                            gains = gains,
-                            gainFields = gainFields,
-                            seams = seams,
-                            localWarps = localWarps,
-                            pivotRatio = pivotRatio,
-                            longitudeSpanDegrees = longitudeSpanDegrees,
-                            centerLongitudeDegrees = centerLongitudeDegrees,
-                            latitudeSpanDegrees = latitudeSpanDegrees,
-                            centerLatitudeDegrees = centerLatitudeDegrees,
-                            scratch = scratch,
-                        )
-                        coveredPixels += Core.countNonZero(weight)
-                        markCovered(weight, covered, bandTop, bandHeight)
-                        val normalized = MultibandBlender.normalizeColor(color, weight)
-                        val region = canvas.submat(Rect(0, bandTop, canvasWidth, bandHeight))
-                        try {
-                            normalized.convertTo(region, CvType.CV_8UC3)
-                        } finally {
-                            region.release()
-                        }
-                        normalized.release()
-                    } finally {
-                        color.release()
-                        weight.release()
-                    }
-                    progressDone++
-                    onBandComplete(progressDone, progressTotal)
+            if (seams != null) {
+                bias = base(null)
+                val hard = base(seams)
+                try {
+                    Core.subtract(bias, hard, bias)
+                    // Avoid copying strong edges back as ghosts in areas with parallax.
+                    Core.max(bias, Scalar.all(-28.0), bias)
+                    Core.min(bias, Scalar.all(28.0), bias)
+                } finally {
+                    hard.release()
                 }
-            } else {
-                // -- Level accumulation --------------------------------------
-                // Levels 1..L accumulate over their whole (small) canvas. Level
-                // 0 accumulates band by band, later, once its coarser content
-                // has been rebuilt.
-                for (level in 1 until levelCount) {
-                    checkCancelled()
-                    val (width, height) = MultibandBlender.levelSize(canvasWidth, canvasHeight, level)
-                    val color = Mat.zeros(height, width, CvType.CV_32FC3)
-                    val weight = Mat.zeros(height, width, CvType.CV_32FC1)
+            }
+            for (band in 0 until levelZeroBandCount) {
+                checkCancelled()
+                val bandTop = band * BAND_HEIGHT
+                val bandHeight = min(BAND_HEIGHT, canvasHeight - bandTop)
+                val color = Mat.zeros(bandHeight, canvasWidth, CvType.CV_32FC3)
+                val weight = Mat.zeros(bandHeight, canvasWidth, CvType.CV_32FC1)
+                try {
                     accumulateLevel(
                         frames = frames,
                         colorSum = color,
                         weightSum = weight,
-                        canvasWidth = width,
-                        canvasHeight = height,
-                        bandTop = 0,
-                        bandHeight = height,
-                        sourceScale = 1 shl level,
+                        canvasWidth = canvasWidth,
+                        canvasHeight = canvasHeight,
+                        bandTop = bandTop,
+                        bandHeight = bandHeight,
+                        sourceScale = 1,
                         gains = gains,
                         gainFields = gainFields,
                         seams = seams,
@@ -241,181 +192,47 @@ internal object EquirectangularRenderer {
                         centerLatitudeDegrees = centerLatitudeDegrees,
                         scratch = scratch,
                     )
-                    coarse += MultibandBlender.PyramidLevel(color, weight)
-                    progressDone++
-                    onBandComplete(progressDone, progressTotal)
-                }
-
-                // -- Coarse reconstruction ------------------------------------
-                // Levels L down to 2 rebuild whole-canvas; they are small, and
-                // the bands they expand into are a fraction of the canvas.
-                acc = MultibandBlender.normalizeColor(
-                    coarse[levelCount - 2].color,
-                    coarse[levelCount - 2].weight,
-                )
-                for (level in (levelCount - 2) downTo 2) {
-                    checkCancelled()
-                    // The accumulator from the previous pass (or the
-                    // initialisation above) is always set here; the compiler
-                    // cannot see that through the loop, so the rebuild and the
-                    // release work from a non-null local.
-                    val current = checkNotNull(acc) {
-                        "coarse accumulator missing at level $level"
-                    }
-                    val (width, height) = MultibandBlender.levelSize(canvasWidth, canvasHeight, level)
-                    val (coarseWidth, coarseHeight) =
-                        MultibandBlender.levelSize(canvasWidth, canvasHeight, level + 1)
-                    val next = MultibandBlender.reconstructBand(
-                        colorBand = coarse[level - 1].color,
-                        weightBand = coarse[level - 1].weight,
-                        coarseAcc = current,
-                        coarseColor = coarse[level].color,
-                        coarseWeight = coarse[level].weight,
-                        canvasWidth = width,
-                        canvasHeight = height,
-                        coarseWidth = coarseWidth,
-                        coarseHeight = coarseHeight,
-                        bandTop = 0,
-                        bandHeight = height,
-                    )
-                    current.release()
-                    acc = next
-                    // The level this iteration just folded in (level 3 or up) is
-                    // spent; level 2 is still needed by the level-1 bands, and
-                    // level 1 by the canvas.
-                    coarse[level].release()
-                }
-                // acc is now level 2's reconstruction; coarse[1] holds level
-                // 2's colour sum and coarse[0] level 1's sums. A canvas that
-                // split into only two levels has no level 2, and acc already is
-                // level 1's reconstruction.
-
-                // -- Level-1 reconstruction, banded --------------------------
-                val (levelOneWidth, levelOneHeight) =
-                    MultibandBlender.levelSize(canvasWidth, canvasHeight, 1)
-                if (levelCount >= 3) {
-                    val (levelTwoWidth, levelTwoHeight) =
-                        MultibandBlender.levelSize(canvasWidth, canvasHeight, 2)
-                    levelOneAcc = Mat.zeros(levelOneHeight, levelOneWidth, CvType.CV_32FC3)
-                    for (band in 0 until levelOneBandCount) {
-                        checkCancelled()
-                        val bandTop = band * BAND_HEIGHT
-                        val bandHeight = min(BAND_HEIGHT, levelOneHeight - bandTop)
-                        val colorBand = coarse[0].color.submat(Rect(0, bandTop, levelOneWidth, bandHeight))
-                        val weightBand = coarse[0].weight.submat(Rect(0, bandTop, levelOneWidth, bandHeight))
-                        val target = levelOneAcc.submat(Rect(0, bandTop, levelOneWidth, bandHeight))
-                        val band = MultibandBlender.reconstructBand(
-                            colorBand = colorBand,
-                            weightBand = weightBand,
-                            coarseAcc = acc,
-                            coarseColor = coarse[1].color,
-                            coarseWeight = coarse[1].weight,
-                            canvasWidth = levelOneWidth,
-                            canvasHeight = levelOneHeight,
-                            coarseWidth = levelTwoWidth,
-                            coarseHeight = levelTwoHeight,
-                            bandTop = bandTop,
-                            bandHeight = bandHeight,
-                        )
-                        try {
-                            band.copyTo(target)
-                        } finally {
-                            band.release()
-                            colorBand.release()
-                            weightBand.release()
-                            target.release()
-                        }
-                        progressDone++
-                        onBandComplete(progressDone, progressTotal)
-                    }
-                    // The level-2 content has done its job; level 1's weight sum
-                    // is still needed by the level-0 bands below.
-                    acc.release()
-                    coarse[1].release()
-                } else {
-                    // Two levels only: acc already is level 1's reconstruction.
-                    levelOneAcc = acc
-                }
-
-                // -- Level-0 reconstruction, banded, into the canvas ----------
-                // Exactly one of the branches above built the level-one
-                // accumulator; from here it is owned by the level-0 bands and
-                // released once they are done.
-                val levelOne = checkNotNull(levelOneAcc) {
-                    "level-one accumulator was not built"
-                }
-                for (band in 0 until levelZeroBandCount) {
-                    checkCancelled()
-                    val bandTop = band * BAND_HEIGHT
-                    val bandHeight = min(BAND_HEIGHT, canvasHeight - bandTop)
-                    val color = Mat.zeros(bandHeight, canvasWidth, CvType.CV_32FC3)
-                    val weight = Mat.zeros(bandHeight, canvasWidth, CvType.CV_32FC1)
+                    coveredPixels += Core.countNonZero(weight)
+                    markCovered(weight, covered, bandTop, bandHeight)
+                    val normalized = MultibandBlender.normalizeColor(color, weight)
+                    val region = canvas.submat(Rect(0, bandTop, canvasWidth, bandHeight))
                     try {
-                        accumulateLevel(
-                            frames = frames,
-                            colorSum = color,
-                            weightSum = weight,
-                            canvasWidth = canvasWidth,
-                            canvasHeight = canvasHeight,
-                            bandTop = bandTop,
-                            bandHeight = bandHeight,
-                            sourceScale = 1,
-                            gains = gains,
-                            gainFields = gainFields,
-                            seams = seams,
-                            localWarps = localWarps,
-                            pivotRatio = pivotRatio,
-                            longitudeSpanDegrees = longitudeSpanDegrees,
-                            centerLongitudeDegrees = centerLongitudeDegrees,
-                            latitudeSpanDegrees = latitudeSpanDegrees,
-                            centerLatitudeDegrees = centerLatitudeDegrees,
-                            scratch = scratch,
-                        )
-                        coveredPixels += Core.countNonZero(weight)
-                        markCovered(weight, covered, bandTop, bandHeight)
-                        val band = MultibandBlender.reconstructBand(
-                            colorBand = color,
-                            weightBand = weight,
-                            coarseAcc = levelOne,
-                            coarseColor = coarse[0].color,
-                            coarseWeight = coarse[0].weight,
-                            canvasWidth = canvasWidth,
-                            canvasHeight = canvasHeight,
-                            coarseWidth = levelOneWidth,
-                            coarseHeight = levelOneHeight,
-                            bandTop = bandTop,
-                            bandHeight = bandHeight,
-                        )
-                        val region = canvas.submat(Rect(0, bandTop, canvasWidth, bandHeight))
-                        try {
-                            band.convertTo(region, CvType.CV_8UC3)
-                        } finally {
-                            region.release()
+                        if (bias != null) {
+                            val y = bandTop / scale
+                            val rows = (bandHeight + scale - 1) / scale
+                            // Include a halo so adjacent bands interpolate the same samples.
+                            val top = max(0, y - 1)
+                            val end = min(bias.rows(), y + rows + 1)
+                            val patch = bias.rowRange(top, end)
+                            val expanded = Mat()
+                            try {
+                                Imgproc.resize(patch, expanded, Size(canvasWidth.toDouble(), ((end - top) * scale).toDouble()))
+                                val offset = bandTop - top * scale
+                                val strip = expanded.rowRange(offset, offset + bandHeight)
+                                try { Core.add(normalized, strip, normalized) } finally { strip.release() }
+                            } finally {
+                                expanded.release()
+                                patch.release()
+                            }
                         }
-                        band.release()
+                        normalized.convertTo(region, CvType.CV_8UC3)
                     } finally {
-                        color.release()
-                        weight.release()
+                        region.release()
+                        normalized.release()
                     }
-                    progressDone++
-                    onBandComplete(progressDone, progressTotal)
+                } finally {
+                    color.release()
+                    weight.release()
                 }
-                levelOne.release()
-                coarse[0].color.release()
-                coarse[0].weight.release()
+                progressDone++
+                onBandComplete(progressDone, progressTotal)
             }
         } catch (e: Throwable) {
-            // The happy path releases the pyramid progressively as it rebuilds
-            // it; on a failure it has released only the levels it got past, so
-            // release whatever is still held. Mat.release is idempotent, and
-            // `levelOneAcc` may alias `acc` on a two-level canvas, so
-            // releasing any of these twice is safe.
-            coarse.forEach { it.release() }
-            acc?.release()
-            levelOneAcc?.release()
             canvas.release()
             covered.release()
             throw e
+        } finally {
+            bias?.release()
         }
 
         val total = canvasWidth.toLong() * canvasHeight
@@ -521,7 +338,7 @@ internal object EquirectangularRenderer {
     ) {
         val divisor = sourceScale.toDouble()
         val interpolation =
-            if (sourceScale == 1) Imgproc.INTER_LANCZOS4 else Imgproc.INTER_LINEAR
+            if (sourceScale == 1) Imgproc.INTER_CUBIC else Imgproc.INTER_LINEAR
         for (frameIndex in frames.indices) {
             val frame = frames[frameIndex]
             val footprint = scaleFootprint(frame.footprint, sourceScale)
@@ -665,6 +482,7 @@ internal object EquirectangularRenderer {
         val mapY = scratch.mapY
         val weights = scratch.weights
         val gainMap = if (gainField != null) scratch.gains else null
+        val warpScratch = FloatArray(2)
         var anyCovered = false
 
         for (rowOffset in 0 until rowCount) {
@@ -699,6 +517,14 @@ internal object EquirectangularRenderer {
                     continue
                 }
 
+                val mask = seams?.weightFor(frameIndex, rowStart + rowOffset,
+                    columnStart + columnOffset, sourceDivisor.toInt()) ?: -1f
+                if (mask == 0f) {
+                    weights[index] = 0f
+                    mapX[index] = -1f
+                    mapY[index] = -1f
+                    continue
+                }
                 val lateral = cosLatitude * rightHorizontal[columnOffset] +
                     sinLatitude * basis.rightZ
                 val vertical = cosLatitude * upHorizontal[columnOffset] + sinLatitude * basis.upZ
@@ -721,6 +547,7 @@ internal object EquirectangularRenderer {
                         idealRow,
                         intrinsics.widthPx.toDouble(),
                         intrinsics.heightPx.toDouble(),
+                        warpScratch,
                     )
                     idealColumn += correction[0]
                     idealRow += correction[1]
@@ -745,20 +572,7 @@ internal object EquirectangularRenderer {
 
                 mapX[index] = (sourceColumn / sourceDivisor).toFloat()
                 mapY[index] = (sourceRow / sourceDivisor).toFloat()
-                val weight = if (seams != null) {
-                    // Seam carving: the winner paints at full strength, the
-                    // loser only within a few pixels of the cut. The canvas
-                    // row/column are the level's own coordinates, which the
-                    // seam grid maps back from.
-                    seams.weightFor(
-                        frameIndex,
-                        rowStart + rowOffset,
-                        columnStart + columnOffset,
-                        sourceDivisor.toInt(),
-                    )
-                } else {
-                    featherWeight(idealColumn, idealRow, centreX, centreY).toFloat()
-                }
+                val weight = if (mask >= 0f) mask else featherWeight(idealColumn, idealRow, centreX, centreY).toFloat()
                 weights[index] = weight
                 if (gainField != null) {
                     // Debug per-block exposure: the frame's brightness is
@@ -797,7 +611,7 @@ internal object EquirectangularRenderer {
             weightMat.put(0, 0, weights)
             if (gainField != null) gainMat.put(0, 0, gainMap)
 
-            // Lanczos on the finest level, linear above it: the canvas is now
+            // Cubic on the finest level, linear above it: the canvas is now
             // often rendered close to the frames' own resolution, and the
             // sharper kernel keeps the edge detail that a linear filter would
             // soften. Coarse levels sample an already-downsampled source, where

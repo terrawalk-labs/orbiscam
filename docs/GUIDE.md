@@ -1,5 +1,7 @@
 # OrbisCam — Guida Completa
 
+Per il campus segui [il giro di prova all’UniCal](UNICAL.md).
+
 Per controllare una registrazione dal computer vedi [prove sullo Xiaomi 11T Pro e comandi di verifica](../device-profiles/xiaomi-11t-pro/README.md).
 
 ## Le 4 schermate dalla Home

@@ -591,7 +591,7 @@ object PhotoSphereStitcher {
                     horizontalFovDegrees = horizontalFov,
                     verticalFovDegrees = verticalFov,
                     pivotRatio = pivot.ratio,
-                    buildLocalWarps = localWarpAlignment && BuildConfig.DEBUG,
+                    buildLocalWarps = localWarpAlignment,
                     onProgress = { completed, total ->
                         onProgress(StitchProgress(StitchStage.Refining, completed, total))
                     },

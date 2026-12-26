@@ -99,13 +99,13 @@ internal data class RefinementResult(
 internal object PoseRefiner {
 
     /** Long edge frames are downscaled to before ORB runs. */
-    const val FEATURE_DETECT_LONG_EDGE = 512
+    const val FEATURE_DETECT_LONG_EDGE = 768
 
     /** ORB detector settings: plenty of features, tolerant of small pose error. */
     private const val ORB_MAX_FEATURES = 1500
 
     /** Ratio test: keep a match only if clearly better than the second-best. */
-    private const val RATIO_TEST = 0.8f
+    private const val RATIO_TEST = 0.88f
 
     /**
      * Below this many matches an edge is not worth solving for.
@@ -180,7 +180,7 @@ internal object PoseRefiner {
         val candidateEdges = overlapGraph(frames, horizontalFovDegrees, verticalFovDegrees)
 
         val orb = ORB.create(
-            ORB_MAX_FEATURES, 1.2f, 8, 31, 0, 2, ORB.HARRIS_SCORE, 31, 20,
+            ORB_MAX_FEATURES, 1.2f, 8, 18, 0, 2, ORB.HARRIS_SCORE, 31, 12,
         )
         val emptyMask = Mat()
         val features = frames.map { extractFeatures(it, orb, emptyMask, pivotRatio) }
@@ -198,7 +198,11 @@ internal object PoseRefiner {
             val total = candidateEdges.size
             var done = 0
             for ((first, second) in candidateEdges) {
-                val matches = match(matcher, features[first], features[second])
+                val sensorRelative = RotationMath.multiply(
+                    RotationMath.transpose(frames[second].sensorBasis.toRotationMatrix()),
+                    frames[first].sensorBasis.toRotationMatrix(),
+                )
+                val matches = match(matcher, features[first], features[second], sensorRelative)
                 if (matches.size >= MIN_MATCHES) {
                     val from = Array(matches.size) { features[first].bearings[matches[it].first] }
                     val to = Array(matches.size) { features[second].bearings[matches[it].second] }
@@ -211,10 +215,6 @@ internal object PoseRefiner {
                         minInliers = MIN_INLIERS,
                     )
                     if (estimate != null && estimate.inlierCount >= MIN_INLIERS) {
-                        val sensorRelative = RotationMath.multiply(
-                            RotationMath.transpose(frames[second].sensorBasis.toRotationMatrix()),
-                            frames[first].sensorBasis.toRotationMatrix(),
-                        )
                         val deviation = Math.toDegrees(
                             RotationMath.angle(estimate.rotation, sensorRelative)
                         )
@@ -250,7 +250,9 @@ internal object PoseRefiner {
             }
 
             val meanLuma = DoubleArray(frames.size) { features[it].meanLuma }
+            // A bright ceiling and a dark floor do not imply a change of exposure.
             val gains = ExposureCompensation.solveGains(meanLuma, candidateEdges)
+            for (i in gains.indices) gains[i] = gains[i].coerceIn(0.92f, 1.08f)
 
             val focalScales = solveFocalScales(
                 frames = frames,
@@ -388,17 +390,7 @@ internal object PoseRefiner {
                     doubleArrayOf(u, v)
                 }
                 idealPixels += ideal
-                var x = (ideal[0] - cx) / fx
-                var y = -(ideal[1] - cy) / fy
-                val length = Math.sqrt(x * x + y * y + 1.0)
-                x /= length
-                y /= length
-                val z = 1.0 / length
-                bearings += if (pivotRatio > 0.0) {
-                    pivotReferredBearing(basis, pivotRatio, x, y, z)
-                } else {
-                    doubleArrayOf(x, y, z)
-                }
+                bearings += cameraBearing(intrinsics, basis, pivotRatio, ideal, 1.0)
             }
 
             return FrameFeatures(bearings, idealPixels, descriptors, Core.mean(small).`val`[0])
@@ -425,11 +417,11 @@ internal object PoseRefiner {
         y: Double,
         z: Double,
     ): DoubleArray {
-        val world = basis.toWorld(x, y, z)
+        val world = basis.toWorld(x, -y, z)
         val fromPivot = pivotDirection(basis, pivotRatio, world[0], world[1], world[2])
         return doubleArrayOf(
             basis.lateralOf(fromPivot[0], fromPivot[1], fromPivot[2]),
-            basis.verticalOf(fromPivot[0], fromPivot[1], fromPivot[2]),
+            -basis.verticalOf(fromPivot[0], fromPivot[1], fromPivot[2]),
             basis.depthOf(fromPivot[0], fromPivot[1], fromPivot[2]),
         )
     }
@@ -567,7 +559,7 @@ internal object PoseRefiner {
      * referral (when there is one) runs afterwards, exactly as for a freshly
      * detected keypoint.
      */
-    private fun cameraBearing(
+    internal fun cameraBearing(
         intrinsics: FrameIntrinsics,
         basis: CameraBasis,
         pivotRatio: Double,
@@ -575,7 +567,8 @@ internal object PoseRefiner {
         scale: Double,
     ): DoubleArray {
         var x = (idealPixel[0] - intrinsics.centerXPx) / (intrinsics.focalXPx * scale)
-        var y = -(idealPixel[1] - intrinsics.centerYPx) / (intrinsics.focalYPx * scale)
+        // Rotation matrices use [right, down, forward]. CameraBasis.toWorld uses up.
+        var y = (idealPixel[1] - intrinsics.centerYPx) / (intrinsics.focalYPx * scale)
         val length = Math.sqrt(x * x + y * y + 1.0)
         x /= length
         y /= length
@@ -619,22 +612,31 @@ internal object PoseRefiner {
         matcher: DescriptorMatcher,
         a: FrameFeatures,
         b: FrameFeatures,
+        sensorRelative: DoubleArray,
     ): List<Pair<Int, Int>> {
         if (a.bearings.isEmpty() || b.bearings.isEmpty()) return emptyList()
         if (a.descriptors.empty() || b.descriptors.empty()) return emptyList()
         val knn = ArrayList<MatOfDMatch>()
         try {
             matcher.knnMatch(a.descriptors, b.descriptors, knn, 2)
-            val matched = ArrayList<Pair<Int, Int>>()
+            // Reject repeated details outside the sensor cone *before* RANSAC.
+            // Each train keypoint gets one vote, even on repetitive facades.
+            val nearest = IntArray(b.bearings.size) { -1 }
+            val distances = FloatArray(b.bearings.size) { Float.POSITIVE_INFINITY }
+            val minCos = Math.cos(Math.toRadians(MAX_SENSOR_DEVIATION_DEGREES + RANSAC_THRESHOLD_DEGREES))
             for (result in knn) {
                 val candidates = result.toArray()
-                if (candidates.size >= 2 &&
-                    candidates[0].distance < RATIO_TEST * candidates[1].distance
-                ) {
-                    matched += candidates[0].queryIdx to candidates[0].trainIdx
-                }
+                if (candidates.size < 2) continue
+                val best = candidates[0]
+                val j = best.trainIdx
+                if (best.distance >= RATIO_TEST * candidates[1].distance || best.distance >= distances[j]) continue
+                val ray = RotationMath.apply(sensorRelative, a.bearings[best.queryIdx])
+                val other = b.bearings[j]
+                if (ray[0] * other[0] + ray[1] * other[1] + ray[2] * other[2] < minCos) continue
+                nearest[j] = best.queryIdx
+                distances[j] = best.distance
             }
-            return matched
+            return nearest.indices.filter { nearest[it] >= 0 }.map { nearest[it] to it }
         } finally {
             knn.forEach { it.release() }
         }
@@ -728,23 +730,6 @@ internal object PoseRefiner {
             )
         }
 
-        // An ideal pixel under the corrected focal length: the focal scale
-        // moves every pixel radially out from the optical centre, exactly as
-        // the stitcher's scaledBy does to the intrinsics themselves.
-        fun scaledPixel(
-            frame: Int,
-            pixel: DoubleArray,
-        ): DoubleArray {
-            val intrinsics = frames[frame].intrinsics
-            val scale = focalScales[frame]
-            return doubleArrayOf(
-                intrinsics.centerXPx +
-                    (pixel[0] - intrinsics.centerXPx) * scale,
-                intrinsics.centerYPx +
-                    (pixel[1] - intrinsics.centerYPx) * scale,
-            )
-        }
-
         // Where the [from] frame's ideal pixel should appear in the [to]
         // frame, under the refined poses and the corrected focal lengths, in
         // scaled ideal pixels. Null past the edge of the other lens's view.
@@ -754,12 +739,13 @@ internal object PoseRefiner {
             pixel: DoubleArray,
         ): DoubleArray? {
             val source = frames[from].intrinsics
-            var x = (pixel[0] - source.centerXPx) / source.focalXPx
-            var y = -(pixel[1] - source.centerYPx) / source.focalYPx
+            var x = (pixel[0] - source.centerXPx) / (source.focalXPx * focalScales[from])
+            var y = -(pixel[1] - source.centerYPx) / (source.focalYPx * focalScales[from])
             val length = Math.sqrt(x * x + y * y + 1.0)
             x /= length
             y /= length
-            val world = refined[from].toWorld(x, y, 1.0 / length)
+            val ray = refined[from].toWorld(x, y, 1.0 / length)
+            val world = pivotDirection(refined[from], pivotRatio, ray[0], ray[1], ray[2])
             val target = frames[to].intrinsics
             val basis = refined[to]
             val depth = basis.depthOf(world[0], world[1], world[2]) - pivotRatio
@@ -776,20 +762,20 @@ internal object PoseRefiner {
         for (edgeIndex in edges.indices) {
             val edge = edges[edgeIndex]
             for ((fromMatch, toMatch) in edgeInliers[edgeIndex]) {
-                val aPixel = scaledPixel(edge.from, features[edge.from].idealPixels[fromMatch])
-                val bPixel = scaledPixel(edge.to, features[edge.to].idealPixels[toMatch])
+                val aPixel = features[edge.from].idealPixels[fromMatch]
+                val bPixel = features[edge.to].idealPixels[toMatch]
                 val predictedInB = predictedPixel(edge.from, edge.to, aPixel) ?: continue
                 // The shift this frame's sample needs where the content sits:
                 // where it was recorded, minus where the pose predicts it.
                 grids[edge.to].add(
                     bPixel[0], bPixel[1],
-                    bPixel[0] - predictedInB[0], bPixel[1] - predictedInB[1],
+                    0.5 * (bPixel[0] - predictedInB[0]), 0.5 * (bPixel[1] - predictedInB[1]),
                 )
                 val predictedInA = predictedPixel(edge.to, edge.from, bPixel)
                 if (predictedInA != null) {
                     grids[edge.from].add(
                         aPixel[0], aPixel[1],
-                        aPixel[0] - predictedInA[0], aPixel[1] - predictedInA[1],
+                        0.5 * (aPixel[0] - predictedInA[0]), 0.5 * (aPixel[1] - predictedInA[1]),
                     )
                 }
             }

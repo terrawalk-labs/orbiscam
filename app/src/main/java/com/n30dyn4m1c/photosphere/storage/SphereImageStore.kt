@@ -244,7 +244,7 @@ object SphereImageStore {
      * with what an offline stitcher needs besides the per-frame EXIF
      * (the field of view the capture actually ran with, the EXIF-rotation
      * turn, the debug plan type, the target count). Written once when the
-     * plan is laid; debug builds only, so it never appears in a release run.
+     * plan is laid for both release and debug archives.
      */
     fun writeDebugCaptureSummary(
         context: Context,
@@ -255,7 +255,6 @@ object SphereImageStore {
         planType: String,
         targetCount: Int,
     ) {
-        if (!BuildConfig.DEBUG) return
         val directory = sessionDirectory(context, sessionId)
         val file = File(directory, CAPTURE_SUMMARY_FILE)
         val json = buildString {
@@ -377,34 +376,15 @@ object SphereImageStore {
         yawDegrees: Float,
         pitchDegrees: Float,
         rollDegrees: Float,
-        /**
-         * The captured rotation matrix, in the CameraBasis layout. Debug
-         * builds append it to the same comment so an offline tool reading the
-         * exported JPEGs gets the full orientation - the angles collapse and
-         * yaw lands arbitrary near the poles, which is exactly where a
-         * laptop-side stitcher needs the matrix - while release builds keep
-         * writing the angles-only form the importer parses.
-         */
+        // Near a pole the matrix remains useful even when yaw is ambiguous.
         cameraBasis: FloatArray? = null,
-        /**
-         * The field of view the capture ran with, horizontal and vertical.
-         * Debug builds append it to the comment so every frame carries its
-         * own calibration and a laptop stitcher never has to guess the focal
-         * length from the sensor size. Null in release builds, where the
-         * comment shape must stay exactly what the importer expects.
-         */
         debugFovDegrees: FloatArray? = null,
     ) {
         try {
-            val matrixComment = if (BuildConfig.DEBUG) {
-                cameraBasis?.joinToString(
-                    separator = ",",
-                    prefix = ";matrix=",
-                ) { "%.6f".format(Locale.US, it) } ?: ""
-            } else {
-                ""
-            }
-            val fovComment = if (BuildConfig.DEBUG && debugFovDegrees != null &&
+            val matrixComment = cameraBasis?.joinToString(
+                separator = ",", prefix = ";matrix=",
+            ) { "%.6f".format(Locale.US, it) } ?: ""
+            val fovComment = if (debugFovDegrees != null &&
                 debugFovDegrees.size >= 2
             ) {
                 ";hfov=%.4f;vfov=%.4f".format(

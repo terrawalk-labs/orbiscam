@@ -28,6 +28,7 @@ Scarica l'APK da [GitHub Releases](https://github.com/terrawalk-labs/orbiscam/re
 
 | Area | Guida |
 |---|---|
+| **Riprese UniCal** | [Dal primo giro alla verifica della traiettoria](docs/UNICAL.md) |
 | **Guida completa & comandi** | [docs/GUIDE.md](docs/GUIDE.md) — le 4 schermate, flusso sul campo, script locali, APK e controllo remoto ADB/LLM |
 | **Kit di stampa & calibrazione** | [calibration/README.md](calibration/README.md) — ChArUco `10×7`, 8 AprilTag `tag36h11` e calibrazione OpenCV |
 | **Licenze di terze parti** | [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) |

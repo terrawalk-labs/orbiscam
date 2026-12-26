@@ -33,6 +33,7 @@ data class CaptureGuidance(
     val captured: Set<Int> = emptySet(),
     /** True from the moment the shutter is authorised until its frame lands. */
     val isCapturing: Boolean = false,
+    val retakeIndex: Int? = null,
 ) {
     val totalTargets: Int get() = plan?.size ?: 0
 
@@ -138,6 +139,27 @@ class SphereCaptureCoordinator(
     /** Where the run currently is. Safe to read from composition. */
     val guidance: StateFlow<CaptureGuidance> = _guidance.asStateFlow()
 
+    /** Keep the previous JPEG until a replacement has actually landed. */
+    suspend fun toggleRetake(orientation: OrientationData): Boolean = mutex.withLock {
+        if (isCapturing) return@withLock false
+        val current = _guidance.value
+        val plan = current.plan ?: return@withLock false
+        val pending = current.retakeIndex
+        if (pending != null) {
+            _guidance.value = current.copy(retakeIndex = null, captured = current.captured + pending)
+        } else {
+            if (!orientation.hasFix) return@withLock false
+            val index = current.captured.filter { it in 0 until plan.size }
+                .minByOrNull { SphereProjection.angularDistanceDegrees(orientation, plan[it]) }
+                ?: return@withLock false
+            if (SphereProjection.angularDistanceDegrees(orientation, plan[index]) > 18f) return@withLock false
+            _guidance.value = current.copy(retakeIndex = index, activeIndex = index, captured = current.captured - index)
+        }
+        epoch++
+        endDwell()
+        true
+    }
+
     /**
      * Feeds one attitude sample to the loop.
      *
@@ -183,7 +205,8 @@ class SphereCaptureCoordinator(
             ?: createPlan(orientation.yawDegrees).also { created ->
                 _guidance.value = _guidance.value.copy(plan = created)
             }
-        val captured = captured()
+        val pending = _guidance.value.retakeIndex
+        val captured = captured().let { if (pending == null) it else it - pending }
         if (captured != _guidance.value.captured) {
             _guidance.value = _guidance.value.copy(captured = captured)
         }
@@ -191,7 +214,7 @@ class SphereCaptureCoordinator(
         // Any marker can be shot: the active target follows the plan by
         // default, and moves to whichever uncaptured dot the user aims
         // squarely at.
-        val selected = TargetSelection.select(
+        val selected = pending ?: TargetSelection.select(
             plan, orientation, captured, _guidance.value.activeIndex,
         )
         if (selected == null) {
@@ -285,6 +308,7 @@ class SphereCaptureCoordinator(
             TargetSelection.afterCapture(plan, orientation, captured, current.activeIndex)
         }
         _guidance.value = current.copy(
+            retakeIndex = null,
             activeIndex = next ?: current.activeIndex,
             captured = captured,
             isCapturing = false,
@@ -326,7 +350,7 @@ class SphereCaptureCoordinator(
      * @return true when a frame was dropped.
      */
     suspend fun undo(dropLastFrame: suspend () -> Int?): Boolean = mutex.withLock {
-        if (isCapturing) return@withLock false
+        if (isCapturing || _guidance.value.retakeIndex != null) return@withLock false
         val index = dropLastFrame() ?: return@withLock false
         epoch++
         endDwell()

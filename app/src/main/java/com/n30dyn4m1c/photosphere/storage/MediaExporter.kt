@@ -4,6 +4,7 @@ import com.n30dyn4m1c.photosphere.util.Logging
 import com.n30dyn4m1c.photosphere.orbiscam.OrbisCamPrefs
 import com.n30dyn4m1c.photosphere.orbiscam.PrivacyGpanoExporter
 import android.content.ContentValues
+import kotlinx.coroutines.sync.withLock
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -52,6 +53,22 @@ private const val TAG = Logging.TAG
  * `MainActivity.REQUIRED_PERMISSIONS` requests on exactly those versions.
  */
 object MediaExporter {
+    // A recreated result screen can arrive while its predecessor is still copying.
+    private val publication = kotlinx.coroutines.sync.Mutex()
+    private val published = linkedMapOf<String, ExportedPanorama>()
+
+    suspend fun publishOnce(context: Context, file: File, width: Int, height: Int): Result<ExportedPanorama> =
+        publication.withLock {
+            val key = "${file.absolutePath}:${file.length()}:${file.lastModified()}"
+            published[key]?.let { return@withLock Result.success(it) }
+            withContext(Dispatchers.IO + NonCancellable) {
+                export(context.applicationContext, file, width = width, height = height).onSuccess {
+                    published[key] = it
+                    if (published.size > 16) published.remove(published.keys.first())
+                }
+            }
+        }
+
 
     /** Album the spheres are filed under, inside the public Pictures directory. */
     const val ALBUM = "360Panoramas"

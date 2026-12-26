@@ -159,4 +159,12 @@
     <string name="result_discard_message">It hasn\'t been saved to your gallery yet, so starting a new one deletes it for good.</string>
     <string name="result_discard_confirm">Discard</string>
     <string name="result_discard_cancel">Keep it</string>
+    <string name="archive_frames">Save %1$d originals + poses (.zip)</string>
+    <string name="archive_privacy">Originals keep their metadata. Save before starting another photo.</string>
+    <string name="archive_variants">Restitch as a new copy</string>
+    <string name="archive_saved">ZIP saved</string>
+    <string name="archive_failed">ZIP incomplete. Check free space and retry.</string>
+    <string name="retake_here">Retake here</string>
+    <string name="retake_cancel">Keep original</string>
+    <string name="retake_aim">Aim at a previously captured point and tap again</string>
 </resources>
