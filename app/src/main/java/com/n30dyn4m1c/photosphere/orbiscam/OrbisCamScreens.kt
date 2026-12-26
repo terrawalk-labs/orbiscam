@@ -149,20 +149,19 @@ fun GalleryViewerScreen(
     var selectedLabel by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
 
-    val recentFiles = remember {
-        val dirs = listOfNotNull(context.cacheDir, context.getExternalFilesDir(null))
-        dirs.flatMap { root ->
-            root.walkTopDown()
-                .maxDepth(3)
-                .filter {
-                    it.isFile &&
-                        (it.extension.lowercase() in setOf("jpg", "jpeg", "png")) &&
-                        (it.name.contains("sphere", ignoreCase = true) || it.name.contains("pano", ignoreCase = true))
-                }
-                .toList()
-        }.distinctBy { it.absolutePath }
-            .sortedByDescending { it.lastModified() }
-            .take(20)
+    var recentFiles by remember { mutableStateOf(emptyList<com.n30dyn4m1c.photosphere.storage.MediaExporter.ExportedPanorama>()) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    // Requery after returning from the system picker/gallery or restarting the app.
+    androidx.lifecycle.compose.LifecycleResumeEffect(context, lifecycleOwner = lifecycleOwner) {
+        val job = scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { com.n30dyn4m1c.photosphere.storage.MediaExporter.savedPanoramas(context) }
+            }
+            result.onSuccess { recentFiles = it }.onFailure {
+                Toast.makeText(context, "Impossibile leggere le foto salvate", Toast.LENGTH_SHORT).show()
+            }
+        }
+        onPauseOrDispose { job.cancel() }
     }
 
     fun loadUri(uri: Uri, label: String) {
@@ -295,16 +294,16 @@ fun GalleryViewerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { loadUri(Uri.fromFile(file), file.name) }
+                                .clickable { loadUri(file.uri, file.displayName) }
                                 .padding(vertical = 8.dp, horizontal = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(Icons.Outlined.PanoramaPhotosphere, contentDescription = null, modifier = Modifier.size(22.dp))
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(file.name, style = MaterialTheme.typography.bodyMedium)
+                                Text(file.displayName, style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    "${file.length() / 1024} KB",
+                                    "360°",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

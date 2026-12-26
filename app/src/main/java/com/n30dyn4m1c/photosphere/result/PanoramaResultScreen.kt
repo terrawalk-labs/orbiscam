@@ -24,6 +24,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.AddAPhoto
+import androidx.compose.material.icons.outlined.FolderZip
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -120,7 +126,9 @@ fun PanoramaResultScreen(
                 snackbarHostState.showSnackbar(context.getString(R.string.result_export_failed, it.message.orEmpty()))
             }
     }
-    LaunchedEffect(sphere.file) { if (autoSave) save() }
+    LaunchedEffect(sphere.file) {
+        if (autoSave) withContext(NonCancellable) { save() }
+    }
     val archive = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) {
             writingZip = true
@@ -182,7 +190,9 @@ fun PanoramaResultScreen(
 
     // Back means "I'm done with this one" — the same thing the button does.
     // Without this, back would leave the activity with a sphere still cached.
-    BackHandler(onBack = ::leave)
+    // A callable reference to a local function can retain a previous
+    // composition's busy flags. Read the current state from a fresh lambda.
+    BackHandler { leave() }
 
     LaunchedEffect(restitchError) {
         if (restitchError != null) {
@@ -244,15 +254,15 @@ fun PanoramaResultScreen(
             if (sphere.debugColors) Text(stringResource(R.string.result_debug_colors))
             SpherePreview(panoBitmap, isPreviewFailed, Modifier.fillMaxWidth().aspectRatio(1.15f))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (isSaved) {
-                    Text(stringResource(R.string.result_exported), color = MaterialTheme.colorScheme.primary)
-                } else if (exportState == ExportState.Idle) {
+                if (exportState == ExportState.Idle) {
                     Button(enabled = !isWorking, onClick = {
                         exportState = ExportState.Working
                         scope.launch { save() }
                     }) { Text(stringResource(R.string.result_export)) }
-                } else Text(stringResource(R.string.result_exporting))
+                } else if (exportState == ExportState.Working) Text(stringResource(R.string.result_exporting))
                 TextButton(enabled = panoBitmap != null, onClick = { showFullscreenSphere = true }) {
+                    Icon(Icons.Outlined.Fullscreen, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.result_fullscreen))
                 }
             }
@@ -262,13 +272,25 @@ fun PanoramaResultScreen(
                     if (!context.shareSphere(sphere.file)) scope.launch {
                         snackbarHostState.showSnackbar(context.getString(R.string.result_share_failed))
                     }
-                }) { Text(stringResource(R.string.result_share)) }
-                Button(enabled = !isWorking, onClick = ::leave) { Text(stringResource(R.string.result_take_another)) }
+                }) {
+                    Icon(Icons.Outlined.Share, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.result_share))
+                }
+                Button(enabled = !isWorking, onClick = { leave() }) {
+                    Icon(Icons.Outlined.AddAPhoto, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.result_take_another))
+                }
             }
             if (frameFiles.isNotEmpty()) {
                 OutlinedButton(enabled = !isWorking, onClick = {
                     archive.launch("OrbisCam_${sphere.file.nameWithoutExtension}.zip")
-                }) { Text(stringResource(R.string.archive_frames, frameFiles.size)) }
+                }) {
+                    Icon(Icons.Outlined.FolderZip, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.archive_frames, frameFiles.size))
+                }
                 Text(stringResource(R.string.archive_privacy), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             }

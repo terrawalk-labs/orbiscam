@@ -5,8 +5,9 @@ The default full sphere uses [native registration and blending](../app/src/main/
 OpenCV comes from the same AAR as the Kotlin bindings, via Prefab. Camera orientations
 seed the tangent plane for each overlapping pair. Corners give two-dimensional
 constraints. Long line segments constrain only motion perpendicular to the edge.
-A robust least-squares fit spreads those corrections over a 9 × 11 grid in each
-source photo. Relative lighting is estimated from overlaps. A graph cut chooses
+A robust least-squares fit spreads those corrections over a 13 × 17 grid in each
+source photo. Line matches need a short normal correction and an unambiguous
+nearest segment, reducing false attractions between repeated tiles and trim. Relative lighting is estimated from overlaps. A graph cut chooses
 where to switch frames, including across the longitude wrap. A smooth correction
 limits visible colour changes across those cuts.
 
@@ -19,7 +20,11 @@ During capture [LensGuide](../app/src/main/java/com/n30dyn4m1c/photosphere/camer
 compares the latest preview with a nearby accepted shot. Two agreeing measurements
 can pause the shutter. This estimates image displacement after accounting for rotation.
 The scale suggestion assumes a locally static surface at roughly uniform depth.
-It cannot measure an absolute lens position. A missing match leaves angular guidance active.
+It cannot measure an absolute lens position. A missing match leaves angular guidance active. The translation cue uses animated,
+outlined arrows beside the reticle; a direction must persist for two seconds before
+text and the override appear. A 300 ms visual grace period avoids flicker without
+extending the advice used to gate the shutter. Hints and capture actions occupy
+fixed slots. Off-screen arrows stay clear of top and bottom controls.
 
 ### Regression checks
 
@@ -36,6 +41,17 @@ at a focal length of 218 px on the same constraints used for the fit. Check the
 output visually as well. A small residual can coexist with parallax at an occlusion.
 ZIP generation is optional with `-e archive true`. Replay input and output stay
 outside version control.
+
+### December 26 follow-up capture
+
+The second 33-frame Xiaomi archive was replayed on the device at 4096 × 2048:
+31.3 seconds including decoding, full coverage, 75 supported pairs and 2237
+constraints. The mean fitted tangent residual was 6.89 px. On the workstation,
+the previous implementation gave 7.33 px and the new implementation 6.78 px;
+the stricter matcher changes the constraint set, so these numbers alone are not
+a quality score. Visual inspection still shows parallax on the nearest furniture
+and floor. Original private media and replay outputs remain in an ignored session
+folder; none are published with the source.
 
 ## Kotlin renderer and alternatives
 

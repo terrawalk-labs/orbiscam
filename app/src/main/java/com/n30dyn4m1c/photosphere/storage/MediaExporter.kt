@@ -70,6 +70,30 @@ object MediaExporter {
         }
 
 
+    /** App album, including exports from previous processes and app versions. */
+    fun savedPanoramas(context: Context): List<ExportedPanorama> {
+        val columns = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME)
+        val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+            "${MediaStore.Images.Media.RELATIVE_PATH} = ? AND ${MediaStore.Images.Media.IS_PENDING} = 0"
+        else "${MediaStore.Images.Media.DATA} LIKE ?"
+        val path = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "$RELATIVE_PATH/"
+        else "${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)}/$ALBUM/%"
+        // Raw frame exports and little planets share the album, but are not spheres.
+        val names = "(${MediaStore.Images.Media.DISPLAY_NAME} LIKE 'panorama_%' OR " +
+            "${MediaStore.Images.Media.DISPLAY_NAME} LIKE 'gpano_%')"
+        return context.contentResolver.query(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI, columns, "($selection) AND $names", arrayOf(path),
+            "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media._ID} DESC",
+        )?.use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(ExportedPanorama(
+                    android.content.ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cursor.getLong(0)),
+                    cursor.getString(1),
+                ))
+            }
+        }.orEmpty()
+    }
+
     /** Album the spheres are filed under, inside the public Pictures directory. */
     const val ALBUM = "360Panoramas"
 

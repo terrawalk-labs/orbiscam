@@ -16,24 +16,24 @@ black. It is plain `java.io`, so it is covered by local unit tests that assert
 the image data comes out byte-identical.
 
 **The result screen.** [`PanoramaResultScreen`](../app/src/main/java/com/n30dyn4m1c/photosphere/result/PanoramaResultScreen.kt)
-shows the sphere flat — the black wedges at the poles are the parts the run
-never reached, and they are worth seeing before deciding to keep it — over three
-actions: **Export to gallery**, **Share**, and **New photo**, plus an opt-in
-**Save frames** that exports the buffered frames as separate photos after a
-count confirm dialog (the frames survive the stitch for exactly this and are
-cleared when the screen is left). Nothing has been
-published at this point, which is deliberate: a run that came out badly should
-not have to be deleted out of the camera roll afterwards. "New photo" discards
-the cached JPEG and returns to capture with an empty buffer; the system back
-gesture does the same thing. The pannable preview opens immersive fullscreen
-from its View fullscreen action — drag to look, pinch to zoom, back to return.
+shows a pannable sphere preview and automatically publishes completed captures to
+`Pictures/360Panoramas`. Imports and diagnostic renders still offer an explicit
+export. Monochrome icons identify fullscreen, share, new photo, and the ZIP archive
+of originals with poses. A successful automatic save needs no persistent status
+label; progress and failures remain visible.
 
-Because that cached JPEG is the only copy until an export lands, both routes out
-**confirm first** while the sphere is unsaved — "New photo" sits directly beside
-"Share", and a stray tap on it (or a back gesture) would otherwise throw away
-several minutes of standing in one spot turning around, silently. Once the photo
-has been written to the gallery the question stops being worth asking and the
-prompt no longer appears.
+Both **New photo** and system Back use the same current save state. They wait for
+active work, then leave immediately if saved or confirm discard if unsaved. The
+back callback uses a fresh lambda: a local callable reference retained the first
+composition's busy flags and could claim to be saving hours after completion.
+`ResultLifecycleTest` reproduces this failure with the old callback and passes
+with the corrected one; it also checks both exit routes and reads the published
+image after deleting the cache file.
+
+**Recent photos** are queried from MediaStore on resume, including after process
+restart. They no longer depend on a scan of temporary cache files. Raw frame and
+little-planet exports are excluded from the sphere list. The system picker remains
+available for panoramas from other sources.
 
 **Export.** [`MediaExporter`](../app/src/main/java/com/n30dyn4m1c/photosphere/storage/MediaExporter.kt)
 copies the file into `Pictures/360Panoramas` through MediaStore. From API 29 the

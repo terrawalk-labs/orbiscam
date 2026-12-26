@@ -78,6 +78,7 @@ import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.filled.Nightlight
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
@@ -564,6 +565,22 @@ fun PhotoSphereCameraScreen(
     val lensMove = lensAdvice?.takeIf {
         !skipAdvice && !run.isCapturing && !run.isComplete && it.valid(run.activeIndex, SystemClock.elapsedRealtime())
     }?.move
+
+    // Brief gaps in visual matching should not make arrows or their text flash.
+    // Capture still uses the fresh, unfiltered advice above.
+    var displayMove by remember(run.activeIndex) { mutableStateOf<LensMove?>(null) }
+    LaunchedEffect(run.activeIndex, lensMove) {
+        if (lensMove == null) delay(300)
+        displayMove = lensMove
+    }
+    var showMoveText by remember { mutableStateOf(false) }
+    LaunchedEffect(run.activeIndex, displayMove) {
+        showMoveText = false
+        if (displayMove != null) {
+            delay(2000)
+            showMoveText = true
+        }
+    }
 
     /** Clears the guidance state so the next sphere starts from scratch. */
     suspend fun resetGuidance() {
@@ -1485,6 +1502,8 @@ fun PhotoSphereCameraScreen(
                 fieldOfView = fieldOfView,
             )
 
+            LensMoveOverlay(displayMove)
+
             FocusReticleOverlay(
                 focus = focusReticle,
                 modifier = Modifier.fillMaxSize(),
@@ -1495,9 +1514,9 @@ fun PhotoSphereCameraScreen(
                 totalTargets = run.totalTargets,
                 completedRings = run.completedRings,
                 ringCount = run.ringCount,
-                onIgnoreShift = lensMove?.let { { skipAdvice = true } },
-                hint = if (lensMove != null) {
-                    stringResource(lensMove.label)
+                onIgnoreShift = lensMove?.takeIf { showMoveText }?.let { { skipAdvice = true } },
+                hint = if (displayMove != null) {
+                    if (showMoveText) stringResource(displayMove!!.label) else ""
                 } else if (run.capturedTargets < 2 && !hintHolding && imageCapture != null &&
                     tracker.isSensorAvailable && accuracy.allowsCapture
                 ) {
@@ -1602,7 +1621,7 @@ fun PhotoSphereCameraScreen(
                 onEvChange = { applyExposure(it) },
                 onToggleAeLock = { setAeLocked(!isThreeALocked) },
                 frameCount = bufferedFrames.size,
-                canSaveFrames = bufferedFrames.isNotEmpty() && stitchJob == null && lensMove == null,
+                canSaveFrames = bufferedFrames.isNotEmpty() && stitchJob == null,
                 onSaveFrames = { showSaveFramesDialog = true },
                 // HUD dropdown (night mode + flashlight), shown in all builds
                 showDebugDropdown = true,
@@ -2078,15 +2097,19 @@ fun CaptureHud(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (onIgnoreShift != null) {
-                Surface(shape = MaterialTheme.shapes.medium, color = GlassSurface) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(12.dp)) {
-                        Text(hint, color = GlassContent, textAlign = TextAlign.Center)
-                        TextButton(onClick = onIgnoreShift) { Text(stringResource(R.string.lens_override)) }
+            // Reserve a fixed slot: advice must never push the viewfinder controls.
+            Box(Modifier.fillMaxWidth().height(100.dp), contentAlignment = Alignment.Center) {
+                if (hint.isNotBlank()) {
+                    Surface(shape = MaterialTheme.shapes.medium, color = GlassSurface) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            Text(hint, color = GlassContent, textAlign = TextAlign.Center, maxLines = 2)
+                            if (onIgnoreShift != null) TextButton(onClick = onIgnoreShift) {
+                                Text(stringResource(R.string.lens_override))
+                            }
+                        }
                     }
                 }
-            } else if (hint.isNotBlank()) {
-                HintCard(text = hint)
             }
             // Debug-only A/B switches, on one scrolling line.
             //
@@ -2117,26 +2140,14 @@ fun CaptureHud(
                     onTogglePerceptualSeam = onTogglePerceptualSeam,
                 )
             }
-            // Offered as soon as there is enough to stitch, not only at the
-            // end: a user who has covered what they care about should not have
-            // to walk the remaining targets to get a sphere out of it.
-            //
-            // It arrives on an animation rather than appearing between frames.
-            // The moment the third frame lands is the moment the run stops being
-            // an all-or-nothing walk and becomes something the user can end
-            // whenever they like — that is worth a beat of motion to notice,
-            // where a button materialising under a thumb is just a mis-tap
-            // waiting to happen.
-            AnimatedVisibility(
-                visible = canSaveFrames,
-                enter = fadeIn(),
-                exit = fadeOut(),
-            ) {
-                TextButton(onClick = onSaveFrames) {
+            // Keep both actions in place from the beginning. Availability changes
+            // without moving the hint, exposure slider, or shutter controls.
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                TextButton(onClick = onSaveFrames, enabled = canSaveFrames) {
                     Icon(
-                        imageVector = Icons.Filled.Warning,
+                        imageVector = Icons.Outlined.SaveAlt,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
+                        tint = GlassContent,
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -2147,13 +2158,10 @@ fun CaptureHud(
                     )
                 }
             }
-            AnimatedVisibility(
-                visible = canStitch,
-                enter = fadeIn() + expandVertically() + scaleIn(initialScale = 0.94f),
-                exit = fadeOut() + shrinkVertically(),
-            ) {
+            Box(Modifier.fillMaxWidth()) {
                 Button(
                     onClick = onFinish,
+                    enabled = canStitch,
                     shape = PillShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,

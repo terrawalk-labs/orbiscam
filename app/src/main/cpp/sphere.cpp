@@ -17,7 +17,8 @@ using P = Point2f;
 using R = Matx33f;
 using Progress = std::function<void(int, int)>;
 
-constexpr int NX = 9, NY = 11, N = NX * NY;
+// A finer source mesh handles nearby objects without pulling a whole cabinet.
+constexpr int NX = 13, NY = 17, N = NX * NY;
 constexpr float focal = 218.f;  // pixels per radian on the matching plane
 constexpr float pi = float(CV_PI);
 static float clamp(float x, float lo, float hi) { return std::clamp(x, lo, hi); }
@@ -143,7 +144,7 @@ static void lines(const Mat& a, const Mat& b, const Mat& ma, const Mat& mb, cons
         float len = norm(q - p);
         if (len < 18 || !ma.at<uchar>((p + q) * .5f)) continue;
         P t = (q - p) * (1.f / len), n(-t.y, t.x);
-        float best = 26, next = 26;
+        float best = 18, next = 18;
         P u, v;
         for (Vec4f g : second) {
             P r(g[0], g[1]), s(g[2], g[3]);
@@ -161,7 +162,9 @@ static void lines(const Mat& a, const Mat& b, const Mat& ma, const Mat& mb, cons
             } else
                 next = std::min(next, distance);
         }
-        if (best > 22 || best > next * .92f) continue;
+        // Repeated tiles and cabinet trim are common: require a clear winner
+        // and a short normal correction before letting a line bend the mesh.
+        if (best > 14 || best > next * .75f) continue;
         float start = std::max(0.f, (u - p).dot(t)), end = std::min(len, (v - p).dot(t));
         for (float k = start + 4; k < end - 3; k += 7) {
             P x = p + t * k;

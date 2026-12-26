@@ -63,7 +63,7 @@ data class TargetOverlayColors(
             active = SphereActive,
             completed = SphereAccent,
             pending = Color.White.copy(alpha = 0.32f),
-            guide = Color.White.copy(alpha = 0.24f),
+            guide = Color.White.copy(alpha = 0.95f),
         )
 
         /** The same overlay, with the accent and the signal from the theme. */
@@ -417,10 +417,16 @@ private fun DrawScope.drawActiveTarget(
     val separation = (pinned - center).getDistance()
     if (separation > min(size.width, size.height) * RETICLE_RADIUS_FRACTION + 24.dp.toPx()) {
         drawLine(
+            color = Color.Black.copy(alpha = .8f * focus),
+            start = center, end = pinned, strokeWidth = 5.dp.toPx(),
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 8.dp.toPx())),
+            cap = StrokeCap.Round,
+        )
+        drawLine(
             color = colors.guide.copy(alpha = colors.guide.alpha * focus),
             start = center,
             end = pinned,
-            strokeWidth = 1.dp.toPx(),
+            strokeWidth = 2.dp.toPx(),
             pathEffect = PathEffect.dashPathEffect(
                 floatArrayOf(6.dp.toPx(), 8.dp.toPx()),
             ),
@@ -436,6 +442,7 @@ private fun DrawScope.drawActiveTarget(
         center = pinned,
         style = Stroke(width = strokeWidth),
     )
+    drawCircle(Color.Black.copy(alpha = .8f * focus), radius = ACTIVE_CORE_RADIUS_DP.toPx() + 3.dp.toPx(), center = pinned)
     drawCircle(
         color = colors.active.copy(alpha = focus),
         radius = ACTIVE_CORE_RADIUS_DP.toPx(),
@@ -482,6 +489,8 @@ private fun DrawScope.drawReticle(
         style = Stroke(width = 1.5.dp.toPx()),
     )
 
+    drawCircle(Color.Black.copy(alpha = .8f), radius = radius, center = center,
+        style = Stroke(width = strokeWidth + 4.dp.toPx()))
     drawCircle(color = color, radius = radius, center = center, style = Stroke(width = strokeWidth))
     drawCircle(color = color, radius = 2.5.dp.toPx(), center = center)
 
@@ -531,6 +540,8 @@ private fun DrawScope.drawEdgeChevron(
             lineTo(position.x - length * 0.55f, position.y + length * 0.8f)
             close()
         }
+        drawCircle(Color.Black.copy(alpha = .78f), radius = length * 1.65f, center = position)
+        drawPath(path = path, color = Color.White, style = Stroke(width = 3.dp.toPx(), join = androidx.compose.ui.graphics.StrokeJoin.Round))
         drawPath(path = path, color = color)
     }
 }
@@ -538,7 +549,8 @@ private fun DrawScope.drawEdgeChevron(
 /** Where a ray leaving the centre along [direction] meets the inset viewport border. */
 private fun DrawScope.edgePosition(direction: Offset, margin: Float): Offset {
     val halfWidth = (size.width / 2f - margin).coerceAtLeast(1f)
-    val halfHeight = (size.height / 2f - margin).coerceAtLeast(1f)
+    // Keep off-screen direction cues clear of the top and bottom controls.
+    val halfHeight = (size.height * .24f - margin).coerceAtLeast(1f)
     val scaleX = if (abs(direction.x) < 1e-4f) Float.MAX_VALUE else halfWidth / abs(direction.x)
     val scaleY = if (abs(direction.y) < 1e-4f) Float.MAX_VALUE else halfHeight / abs(direction.y)
     return center + direction * min(scaleX, scaleY)
@@ -645,4 +657,40 @@ private fun TargetOverlayHoldingPreview() {
         fieldOfView = FieldOfView(horizontalDegrees = 52f, verticalDegrees = 66f),
         colors = TargetOverlayColors.Default,
     )
+}
+
+/** Translation has its own moving cue beside the fixed aiming reticle. */
+@Composable
+internal fun LensMoveOverlay(move: LensMove?) {
+    if (move == null) return
+    val phase = rememberInfiniteTransition(label = "lens-move").animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1000, easing = LinearEasing)), label = "lens-motion",
+    )
+    Canvas(Modifier.fillMaxSize()) {
+        val directions = when (move) {
+            LensMove.Left -> listOf(Offset(-1f, 0f))
+            LensMove.Right -> listOf(Offset(1f, 0f))
+            LensMove.Up -> listOf(Offset(0f, -1f))
+            LensMove.Down -> listOf(Offset(0f, 1f))
+            LensMove.Forward, LensMove.Back -> listOf(Offset(-1f, 0f), Offset(1f, 0f))
+        }
+        val alpha = .6f + .4f * kotlin.math.sin(phase.value * kotlin.math.PI).toFloat()
+        for (side in directions) {
+            val inward = move == LensMove.Forward
+            val direction = if (inward) side * -1f else side
+            val travel = (if (inward) 1f - phase.value else phase.value) * 12.dp.toPx()
+            val position = center + side * (min(size.width, size.height) * RETICLE_RADIUS_FRACTION + 40.dp.toPx() + travel)
+            drawCircle(Color.Black.copy(alpha = .8f * alpha), 23.dp.toPx(), position)
+            val angle = Math.toDegrees(atan2(direction.y.toDouble(), direction.x.toDouble())).toFloat()
+            rotate(angle, position) {
+                val arrow = Path().apply {
+                    moveTo(position.x - 6.dp.toPx(), position.y - 10.dp.toPx())
+                    lineTo(position.x + 5.dp.toPx(), position.y)
+                    lineTo(position.x - 6.dp.toPx(), position.y + 10.dp.toPx())
+                }
+                drawPath(arrow, Color.White.copy(alpha = alpha), style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
+            }
+        }
+    }
 }
