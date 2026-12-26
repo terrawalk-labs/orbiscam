@@ -82,9 +82,9 @@
     <string name="import_back">Back</string>
     <string name="import_failed">Import failed: %1$s</string>
     <string name="import_need_more">Pick at least two photos.</string>
-    <string name="capture_hint_search">Move the reticle onto the marker</string>
-    <string name="capture_hint_hold">Hold still…</string>
-    <string name="capture_hint_ring_done">Band %1$d of %2$d covered — stitch now, or keep going</string>
+    <string name="capture_hint_search">Centra il pallino ruotando il telefono</string>
+    <string name="capture_hint_hold">Tieni ferma la lente…</string>
+    <string name="capture_hint_ring_done">Anello %1$d di %2$d completato · Segui la freccia</string>
 
     <!-- Non-visual guidance: sound and haptics so capture can be driven without
          sight. English-only for now, like the rest of the strings. -->
@@ -100,10 +100,10 @@
     <string name="capture_low_accuracy">Compass roughly calibrated — a figure eight will sharpen it</string>
     <string name="capture_accuracy_blocked">Compass unreliable — wave the phone in a figure eight</string>
     <string name="capture_orientation_unavailable">This device has no rotation vector sensor, so guided capture is unavailable.</string>
-    <string name="capture_sphere_complete">Sphere complete</string>
+    <string name="capture_sphere_complete">Tutti i punti acquisiti</string>
     <string name="capture_restart">Start a new sphere</string>
     <string name="capture_undo">Undo last shot</string>
-    <string name="capture_finish_stitch">Finish &amp; stitch</string>
+    <string name="capture_finish_stitch">Unisci la sfera</string>
 
     <!-- Stitching. -->
     <string name="stitch_title">Building your sphere</string>
@@ -164,7 +164,19 @@
     <string name="archive_variants">Restitch as a new copy</string>
     <string name="archive_saved">ZIP saved</string>
     <string name="archive_failed">ZIP incomplete. Check free space and retry.</string>
-    <string name="retake_here">Retake here</string>
-    <string name="retake_cancel">Keep original</string>
-    <string name="retake_aim">Aim at a previously captured point and tap again</string>
+    <string name="retake_here">Rifai qui</string>
+    <string name="retake_cancel">Tieni originale</string>
+    <string name="retake_aim">Punta verso un punto già acquisito e riprova</string>
+    <string name="lens_left">← Sposta il telefono a sinistra senza ruotarlo</string>
+    <string name="lens_right">Sposta il telefono a destra senza ruotarlo →</string>
+    <string name="lens_up">↑ Alza un po’ il telefono senza inclinarlo</string>
+    <string name="lens_down">↓ Abbassa un po’ il telefono senza inclinarlo</string>
+    <string name="lens_back">Avvicina un po’ il telefono al petto</string>
+    <string name="lens_forward">Allontana un po’ il telefono dal petto</string>
+    <string name="lens_override">Scatta comunque</string>
+    <string name="lens_pivot">Gira attorno alla lente. Tienila sopra lo stesso punto e centra il pallino.</string>
+    <string name="partial_missing">Punti da completare: %1$d</string>
+    <string name="partial_explain">Se unisci adesso potrebbero restare dei buchi. Segui la freccia per raggiungere il prossimo punto.</string>
+    <string name="partial_continue">Continua a scattare</string>
+    <string name="partial_finish">Unisci parziale</string>
 </resources>

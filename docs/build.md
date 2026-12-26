@@ -10,6 +10,8 @@
 | JDK | 17 |
 | compileSdk / targetSdk | 37 |
 | minSdk | 26 |
+| Android NDK | 27.3.13750724 |
+| CMake | 3.22.1 |
 
 `minSdk` is 26 so the project can rely on adaptive launcher icons and modern
 camera2 behaviour without legacy fallbacks. CameraX itself supports API 21+, so

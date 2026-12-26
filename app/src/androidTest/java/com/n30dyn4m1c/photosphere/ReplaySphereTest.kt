@@ -25,18 +25,27 @@ class ReplaySphereTest {
                 stamp.getValue("index").toInt())
         }
         check(frames.size == config.getInt("targetCount"))
-        com.n30dyn4m1c.photosphere.storage.SphereArchive.write(
-            File(context.filesDir, "replay.zip").outputStream(), frames.map { it.file },
-        )
+        val args = InstrumentationRegistry.getArguments()
+        if (args.getString("archive") == "true") {
+            com.n30dyn4m1c.photosphere.storage.SphereArchive.write(
+                File(context.filesDir, "replay.zip").outputStream(), frames.map { it.file },
+            )
+        }
+        check(NativeSphere.available)
+        val start = android.os.SystemClock.elapsedRealtime()
         val bitmap = runBlocking {
             PhotoSphereStitcher.stitchPhotos(
                 frames, config.getDouble("horizontalFovDegrees").toFloat(),
                 config.getDouble("verticalFovDegrees").toFloat(),
                 pivot = PivotModel.HandheldBodySwivel,
-                useRefinement = true, localWarpAlignment = true, seamMode = SeamMode.valueOf(InstrumentationRegistry.getArguments().getString("mode", "WinnerTakeAll")),
+                useRefinement = true, localWarpAlignment = true,
+                seamMode = SeamMode.valueOf(args.getString("mode", "WinnerTakeAll")),
                 centerLongitudeDegrees = frames.first().pose.yawDegrees,
             ).getOrThrow()
         }
+        val duration = android.os.SystemClock.elapsedRealtime() - start
+        android.util.Log.i("ReplaySphere", "Decode and stitch: $duration ms for ${frames.size} inputs")
+        check(bitmap.width == 2 * bitmap.height)
         val sphere = SphereImageStore.writeStitchedSphere(context, bitmap)
         sphere.file.copyTo(File(context.filesDir, "replay-result.jpg"), overwrite = true)
         bitmap.recycle()

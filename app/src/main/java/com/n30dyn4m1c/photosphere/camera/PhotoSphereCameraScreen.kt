@@ -23,6 +23,8 @@ import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.core.Camera
+import androidx.camera.core.ImageAnalysis
+import kotlinx.coroutines.asExecutor
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
@@ -274,6 +276,7 @@ fun PhotoSphereCameraScreen(
     // the system screen timeout must not cut in partway through.
     val rootView = LocalView.current
     var showExitConfirm by remember { mutableStateOf(false) }
+    var showPartial by remember { mutableStateOf(false) }
     DisposableEffect(rootView) {
         rootView.keepScreenOn = true
         onDispose {
@@ -555,6 +558,12 @@ fun PhotoSphereCameraScreen(
      * composition — only inside [TargetOverlay]'s draw lambda.
      */
     var alignment by remember { mutableStateOf(AlignmentState()) }
+    var lensAdvice by remember { mutableStateOf<LensAdvice?>(null) }
+    var skipAdvice by remember(sessionId, run.activeIndex, run.retakeIndex) { mutableStateOf(false) }
+    val skipAdviceNow by rememberUpdatedState(skipAdvice)
+    val lensMove = lensAdvice?.takeIf {
+        !skipAdvice && !run.isCapturing && !run.isComplete && it.valid(run.activeIndex, SystemClock.elapsedRealtime())
+    }?.move
 
     /** Clears the guidance state so the next sphere starts from scratch. */
     suspend fun resetGuidance() {
@@ -789,16 +798,37 @@ fun PhotoSphereCameraScreen(
 
         try {
             cameraProvider.unbindAll()
+            val analysis = ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setTargetRotation(context.currentDisplayRotation())
+                .setResolutionSelector(
+                    ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                        .setResolutionStrategy(ResolutionStrategy(Size(640, 480),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+                        .build()
+                ).build()
+            analysis.setAnalyzer(Dispatchers.Default.asExecutor(), LensGuide(
+                orientation = { tracker.orientation.value },
+                run = { coordinator.guidance.value },
+                frames = { buffer.frames.value },
+                optics = { currentFieldOfView },
+                paused = { stitchJob != null || skipAdviceNow },
+                publish = { lensAdvice = it },
+            ))
+            fun bind(selector: CameraSelector): Camera = try {
+                cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, capture, analysis)
+            } catch (e: IllegalArgumentException) {
+                Logging.w("Preview analysis unsupported, using sensor-only guidance", e)
+                cameraProvider.unbindAll()
+                cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
+            }
             val camera = try {
-                cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview, capture)
+                bind(cameraSelector)
             } catch (e: Exception) {
                 Logging.w("Widest camera unavailable, binding the default", e)
-                cameraProvider.bindToLifecycle(
-                    lifecycleOwner,
-                    CameraSelector.DEFAULT_BACK_CAMERA,
-                    preview,
-                    capture,
-                )
+                cameraProvider.unbindAll()
+                bind(CameraSelector.DEFAULT_BACK_CAMERA)
             }
             imageCapture = capture
             boundCamera = camera
@@ -939,13 +969,14 @@ fun PhotoSphereCameraScreen(
                 // A frame landing halfway through a stitch would not be in the
                 // set being stitched, and would be deleted when that set is
                 // cleared.
-                isStitching = stitchJob != null,
+                isStitching = stitchJob != null || showPartial || showExitConfirm,
                 captured = { buffer.frames.value.mapTo(HashSet()) { it.index } },
                 // No frame before the session's AE/AWB lock has landed once: a
                 // still fired mid-convergence is pinned to whatever exposure
                 // has been reached so far — on a dark scene, near black. A
                 // later manual unlock (brightness slider) does not re-arm this.
-                canTrigger = hasLockedOnce,
+                canTrigger = hasLockedOnce && (skipAdviceNow ||
+                    lensAdvice?.valid(coordinator.guidance.value.activeIndex, SystemClock.elapsedRealtime()) != true),
                 createPlan = { yawNow ->
                     // Rebuilt on the bearing it was originally anchored at
                     // (saved across configuration changes) so a recreation
@@ -1464,7 +1495,14 @@ fun PhotoSphereCameraScreen(
                 totalTargets = run.totalTargets,
                 completedRings = run.completedRings,
                 ringCount = run.ringCount,
-                hint = captureHint(
+                onIgnoreShift = lensMove?.let { { skipAdvice = true } },
+                hint = if (lensMove != null) {
+                    stringResource(lensMove.label)
+                } else if (run.capturedTargets < 2 && !hintHolding && imageCapture != null &&
+                    tracker.isSensorAvailable && accuracy.allowsCapture
+                ) {
+                    stringResource(R.string.lens_pivot)
+                } else captureHint(
                     isSensorAvailable = tracker.isSensorAvailable,
                     isCameraReady = imageCapture != null,
                     hasPlan = run.plan != null,
@@ -1488,7 +1526,9 @@ fun PhotoSphereCameraScreen(
                 // screen; the button's job is not to stand between them and it.
                 canStitch = bufferedFrames.size >= PhotoSphereStitcher.MIN_FRAMES &&
                     stitchJob == null && !run.isCapturing && run.retakeIndex == null,
-                onFinish = { startStitch() },
+                onFinish = {
+                    if (run.isComplete) startStitch() else showPartial = true
+                },
                 onRestart = {
                     scope.launch {
                         Logging.i("Run restarted")
@@ -1562,7 +1602,7 @@ fun PhotoSphereCameraScreen(
                 onEvChange = { applyExposure(it) },
                 onToggleAeLock = { setAeLocked(!isThreeALocked) },
                 frameCount = bufferedFrames.size,
-                canSaveFrames = bufferedFrames.isNotEmpty() && stitchJob == null,
+                canSaveFrames = bufferedFrames.isNotEmpty() && stitchJob == null && lensMove == null,
                 onSaveFrames = { showSaveFramesDialog = true },
                 // HUD dropdown (night mode + flashlight), shown in all builds
                 showDebugDropdown = true,
@@ -1621,6 +1661,22 @@ fun PhotoSphereCameraScreen(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Indietro",
                     tint = GlassContent,
+                )
+            }
+            if (showPartial) {
+                AlertDialog(
+                    onDismissRequest = { showPartial = false },
+                    title = { Text(stringResource(R.string.partial_missing, run.totalTargets - run.capturedTargets)) },
+                    text = { Text(stringResource(R.string.partial_explain)) },
+                    confirmButton = {
+                        TextButton(onClick = { showPartial = false }) { Text(stringResource(R.string.partial_continue)) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            showPartial = false
+                            startStitch()
+                        }) { Text(stringResource(R.string.partial_finish)) }
+                    },
                 )
             }
             if (showExitConfirm) {
@@ -1727,6 +1783,7 @@ fun CaptureHud(
     completedRings: Int,
     ringCount: Int,
     hint: String,
+    onIgnoreShift: (() -> Unit)?,
     lockBadge: String?,
     isComplete: Boolean,
     canStitch: Boolean,
@@ -1828,7 +1885,7 @@ fun CaptureHud(
             exit = fadeOut() + scaleOut(targetScale = 0.8f),
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(start = 20.dp, top = 22.dp),
+                .padding(start = 12.dp, top = 66.dp),
         ) {
             Column {
                 UndoButton(onUndo = onUndo, enabled = undoEnabled && !retaking)
@@ -2021,7 +2078,14 @@ fun CaptureHud(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (hint.isNotBlank()) {
+            if (onIgnoreShift != null) {
+                Surface(shape = MaterialTheme.shapes.medium, color = GlassSurface) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(12.dp)) {
+                        Text(hint, color = GlassContent, textAlign = TextAlign.Center)
+                        TextButton(onClick = onIgnoreShift) { Text(stringResource(R.string.lens_override)) }
+                    }
+                }
+            } else if (hint.isNotBlank()) {
                 HintCard(text = hint)
             }
             // Debug-only A/B switches, on one scrolling line.
@@ -2100,7 +2164,7 @@ fun CaptureHud(
                         .height(54.dp),
                 ) {
                     Text(
-                        text = stringResource(R.string.capture_finish_stitch),
+                        text = stringResource(if (isComplete) R.string.capture_finish_stitch else R.string.partial_finish),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -2846,7 +2910,7 @@ suspend fun ImageCapture.saveFrame(
             }
             // High detail AND still at the original aim. Flat surfaces and
             // uncertain poses keep the full burst for comparison.
-            if (score >= 120f && pose === dwellOrientation && atShutter?.hasFix == true) break
+            if (score >= 90f && pose === dwellOrientation && atShutter?.hasFix == true) break
         }
 
         // A null commit means the frame belonged to a session that has since

@@ -7,12 +7,26 @@ plugins {
 android {
     namespace = "com.n30dyn4m1c.photosphere"
     compileSdk = 37
+    ndkVersion = "27.3.13750724"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 
     defaultConfig {
         applicationId = "theclumsypirate.com.photosphere.github"
         // 26 keeps adaptive launcher icons, ART, and the modern camera2 pipeline
         // available without legacy fallbacks. CameraX itself supports 21+.
         minSdk = 26
+        externalNativeBuild {
+            cmake {
+                arguments += "-DANDROID_STL=c++_shared"
+                abiFilters += project.findProperty("onlyAbi")?.toString()?.split(",")?.map { it.trim() }
+                    ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            }
+        }
         targetSdk = 37
         versionCode = 7
         versionName = "1.0.0"
@@ -81,6 +95,7 @@ android {
 
     buildFeatures {
         compose = true
+        prefab = true
         // BuildConfig.DEBUG gates the orientation debug screen, so R8 can strip
         // it from release builds.
         buildConfig = true
@@ -91,6 +106,7 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
         jniLibs {
+            pickFirsts += "**/libc++_shared.so"
             // OpenCV's .so files are loaded from the APK directly on API 23+.
             useLegacyPackaging = false
         }

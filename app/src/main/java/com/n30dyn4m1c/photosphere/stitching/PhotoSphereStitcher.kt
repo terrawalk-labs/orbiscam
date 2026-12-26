@@ -21,6 +21,7 @@ import org.opencv.core.Rect
 import org.opencv.core.Scalar
 import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
+import org.opencv.imgcodecs.Imgcodecs
 import java.io.File
 import kotlin.math.max
 import kotlin.math.min
@@ -579,6 +580,46 @@ object PhotoSphereStitcher {
             )
 
             ensureActive()
+            // The native path handles complete pinhole spheres. Preserve the
+            // established renderer for crops, calibrated lenses and experiments.
+            if (useRefinement && localWarpAlignment && seamMode == SeamMode.WinnerTakeAll &&
+                !crispPixelPick && !debugColorFrames && !perBlockExposure && !graphSubsetSelection &&
+                radialDistortion == null && longitudeSpanDegrees == 360f && latitudeSpanDegrees == 180f &&
+                centerLatitudeDegrees == 0f && canvasWidth in 256..6144 && decoded.size in 8..96 &&
+                NativeSphere.available
+            ) {
+                val job = currentCoroutineContext()
+                try {
+                    val rendered = NativeSphere.stitch(
+                        decoded, canvasWidth, centerLongitudeDegrees, pivot.ratio.toFloat(),
+                        NativeSphere.Progress { stage, done ->
+                            job.ensureActive()
+                            val step = when (stage) {
+                                0 -> StitchStage.Refining
+                                1 -> StitchStage.Seaming
+                                else -> StitchStage.Stitching
+                            }
+                            onProgress(StitchProgress(step, done, if (stage == 2) canvasHeight else decoded.size))
+                        },
+                    )
+                    try {
+                        if (rendered.coverage >= 0.9999f) {
+                            ensureActive()
+                            onProgress(StitchProgress(StitchStage.Projecting))
+                            applyUnsharpMask(rendered.canvas, unsharpAmount)
+                            return@withContext Result.success(toBitmap(rendered.canvas))
+                        }
+                        Logging.w("Native sphere incomplete, retrying with coverage repair")
+                    } finally {
+                        rendered.canvas.release()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IllegalStateException) {
+                    Logging.w("Native stitching failed, using the standard renderer", e)
+                }
+            }
+
             // Match overlapping frames and correct the measured poses against the
             // content. Falls back to the sensor poses when nothing matches.
             // The *corrected* angles go in: the pose graph is built by asking
@@ -1004,17 +1045,49 @@ object PhotoSphereStitcher {
         // orientation) counts as missing too: it carries no rotation, and
         // treating it as present would skip the portrait-rotation fallback and
         // leave a sensor-native landscape frame sideways against its pose.
-        val hasExifOrientation = runCatching {
-            val raw = ExifInterface(file).getAttribute(ExifInterface.TAG_ORIENTATION)
-            val parsed = raw?.toIntOrNull()
-                ?: ExifInterface(file).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION,
-                    ExifInterface.ORIENTATION_UNDEFINED,
-                )
-            raw != null && parsed != ExifInterface.ORIENTATION_UNDEFINED
-        }.getOrDefault(false)
-
-        val bitmap = decodeUpright(file, maxDimension)
+        val exif = runCatching { ExifInterface(file) }.getOrNull()
+        val orientation = exif?.getAttributeInt(
+            ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_UNDEFINED,
+        ) ?: ExifInterface.ORIENTATION_UNDEFINED
+        val hasExifOrientation = orientation != ExifInterface.ORIENTATION_UNDEFINED
+        // Decode the JPEG directly at DCT scale. Avoid a full Bitmap rotation,
+        // an RGBA allocation and a second EXIF parse per camera frame.
+        val w = exif?.getAttributeInt(ExifInterface.TAG_IMAGE_WIDTH, 0) ?: 0
+        val h = exif?.getAttributeInt(ExifInterface.TAG_IMAGE_LENGTH, 0) ?: 0
+        if (w > 0 && h > 0 && file.extension.equals("jpg", ignoreCase = true)) {
+            val scale = sampleSizeFor(w, h, maxDimension)
+            val mode = when (scale) {
+                2 -> Imgcodecs.IMREAD_REDUCED_COLOR_2
+                4 -> Imgcodecs.IMREAD_REDUCED_COLOR_4
+                8 -> Imgcodecs.IMREAD_REDUCED_COLOR_8
+                else -> null
+            }
+            if (mode != null) {
+                val native = try {
+                    Imgcodecs.imread(file.path, mode)
+                } catch (_: org.opencv.core.CvException) {
+                    null
+                }
+                if (native != null) {
+                    val swap = orientation in 5..8
+                    val expectedWidth = if (swap) h else w
+                    val expectedHeight = if (swap) w else h
+                    if (native.cols() == (expectedWidth + scale - 1) / scale &&
+                        native.rows() == (expectedHeight + scale - 1) / scale
+                    ) {
+                        try {
+                            Imgproc.cvtColor(native, native, Imgproc.COLOR_BGR2RGB)
+                            return ReadFrame(native, hasExifOrientation)
+                        } catch (e: Throwable) {
+                            native.release()
+                            throw e
+                        }
+                    }
+                    native.release()
+                }
+            }
+        }
+        val bitmap = decodeUpright(file, maxDimension, orientation)
             ?: throw StitchException(
                 StitchStatus.UnreadableInput,
                 "Could not decode ${file.name}",
@@ -1168,7 +1241,7 @@ object PhotoSphereStitcher {
     }
 
     /** Decodes [file] no larger than [maxDimension], with EXIF rotation applied. */
-    private fun decodeUpright(file: File, maxDimension: Int): Bitmap? {
+    private fun decodeUpright(file: File, maxDimension: Int, orientation: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -1179,18 +1252,10 @@ object PhotoSphereStitcher {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         val decoded = BitmapFactory.decodeFile(file.path, options) ?: return null
-        return applyExifRotation(decoded, file)
+        return applyExifRotation(decoded, orientation)
     }
 
-    /** Rotates [bitmap] to match the orientation EXIF claims for [file]. */
-    private fun applyExifRotation(bitmap: Bitmap, file: File): Bitmap {
-        val orientation = runCatching {
-            ExifInterface(file).getAttributeInt(
-                ExifInterface.TAG_ORIENTATION,
-                ExifInterface.ORIENTATION_NORMAL,
-            )
-        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-
+    private fun applyExifRotation(bitmap: Bitmap, orientation: Int): Bitmap {
         val matrix = Matrix()
         when (orientation) {
             ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)

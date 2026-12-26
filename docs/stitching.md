@@ -1,4 +1,44 @@
 # Stitching
+## Guided spheres
+
+The default full sphere uses [native registration and blending](../app/src/main/cpp/sphere.cpp).
+OpenCV comes from the same AAR as the Kotlin bindings, via Prefab. Camera orientations
+seed the tangent plane for each overlapping pair. Corners give two-dimensional
+constraints. Long line segments constrain only motion perpendicular to the edge.
+A robust least-squares fit spreads those corrections over a 9 × 11 grid in each
+source photo. Relative lighting is estimated from overlaps. A graph cut chooses
+where to switch frames, including across the longitude wrap. A smooth correction
+limits visible colour changes across those cuts.
+
+[NativeSphere](../app/src/main/java/com/n30dyn4m1c/photosphere/stitching/NativeSphere.kt)
+borrows the decoded Mats synchronously. Its progress callback stays on the calling
+thread so cancellation can unwind the native work. Incomplete coverage, unsupported
+optics, custom spans and alternative stitch styles use the Kotlin renderer described below.
+
+During capture [LensGuide](../app/src/main/java/com/n30dyn4m1c/photosphere/camera/LensGuide.kt)
+compares the latest preview with a nearby accepted shot. Two agreeing measurements
+can pause the shutter. This estimates image displacement after accounting for rotation.
+The scale suggestion assumes a locally static surface at roughly uniform depth.
+It cannot measure an absolute lens position. A missing match leaves angular guidance active.
+
+### Regression checks
+
+Run `./scripts/check_sphere_native.sh` on a host with a C++17 compiler, pkg-config
+and OpenCV development files. Build Android first if the system headers omit
+`gcgraph.hpp`. The tests cover pure rotation, six directions of translation,
+textureless input, full coverage including both poles, and missing coverage.
+
+For Android replay use the debug test APK and a private copy of a complete capture
+in the app's `files/replay/` with the original JPEGs and `capture_debug.json`.
+Run `ReplaySphereTest` via the instrumentation runner. The log gives the elapsed
+decode and stitch time. The native residual is measured in tangent-plane pixels
+at a focal length of 218 px on the same constraints used for the fit. Check the
+output visually as well. A small residual can coexist with parallax at an occlusion.
+ZIP generation is optional with `-e archive true`. Replay input and output stay
+outside version control.
+
+## Kotlin renderer and alternatives
+
 
 **The buffer.** [`ImageBufferManager`](../app/src/main/java/com/n30dyn4m1c/photosphere/storage/ImageBufferManager.kt)
 is what capture and stitching pass frames through. Each entry is a file in the

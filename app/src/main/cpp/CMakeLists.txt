@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(sphere LANGUAGES CXX)
+find_package(OpenCV REQUIRED CONFIG)
+add_library(sphere SHARED sphere.cpp)
+target_compile_features(sphere PRIVATE cxx_std_17)
+target_compile_options(sphere PRIVATE -O3 -Wall -Wextra)
+target_link_options(sphere PRIVATE "-Wl,-z,max-page-size=16384")
+target_link_libraries(sphere PRIVATE OpenCV::opencv_java4 log)
