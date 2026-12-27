@@ -13,6 +13,9 @@ import android.hardware.camera2.CameraManager
 import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.CaptureRequest
 import android.net.Uri
+import android.os.Build
+import kotlinx.coroutines.isActive
+import com.n30dyn4m1c.photosphere.storage.MediaExporter
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -41,6 +44,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -118,7 +125,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.n30dyn4m1c.photosphere.result.PANO_TEXTURE_MAX_DIMENSION
+import com.n30dyn4m1c.photosphere.result.panoramaTextureLimit
 import com.n30dyn4m1c.photosphere.result.PanoramaSphereView
 import com.n30dyn4m1c.photosphere.stitching.sampleSizeFor
 import com.n30dyn4m1c.photosphere.ui.theme.ChromeScrim
@@ -149,14 +156,30 @@ fun GalleryViewerScreen(
     var selectedLabel by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
 
-    var recentFiles by remember { mutableStateOf(emptyList<com.n30dyn4m1c.photosphere.storage.MediaExporter.ExportedPanorama>()) }
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    // Requery after returning from the system picker/gallery or restarting the app.
-    androidx.lifecycle.compose.LifecycleResumeEffect(context, lifecycleOwner = lifecycleOwner) {
+    var recentFiles by remember { mutableStateOf(emptyList<MediaExporter.ExportedPanorama>()) }
+    var library by remember { mutableStateOf(false) }
+    var scanning by remember { mutableStateOf(false) }
+    var refresh by remember { mutableIntStateOf(0) }
+    val readPermission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
+        else Manifest.permission.READ_EXTERNAL_STORAGE
+    fun granted(name: String) = ContextCompat.checkSelfPermission(context, name) == PackageManager.PERMISSION_GRANTED
+    fun canBrowse() = granted(readPermission) || (Build.VERSION.SDK_INT >= 34 &&
+        granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED))
+    val requestLibrary = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        library = canBrowse()
+        if (!library) Toast.makeText(context, "Puoi sempre aprire un singolo file", Toast.LENGTH_SHORT).show()
+        refresh++
+    }
+    androidx.lifecycle.compose.LifecycleResumeEffect(library, refresh) {
+        val browse = library && canBrowse()
+        if (!browse) library = false
         val job = scope.launch {
+            scanning = true
+            recentFiles = emptyList()
             val result = withContext(Dispatchers.IO) {
-                runCatching { com.n30dyn4m1c.photosphere.storage.MediaExporter.savedPanoramas(context) }
+                runCatching { MediaExporter.savedPanoramas(context, browse) { isActive } }
             }
+            scanning = false
             result.onSuccess { recentFiles = it }.onFailure {
                 Toast.makeText(context, "Impossibile leggere le foto salvate", Toast.LENGTH_SHORT).show()
             }
@@ -174,7 +197,7 @@ fun GalleryViewerScreen(
                     val sample = sampleSizeFor(
                         bounds.outWidth.coerceAtLeast(1),
                         bounds.outHeight.coerceAtLeast(1),
-                        PANO_TEXTURE_MAX_DIMENSION,
+                        panoramaTextureLimit(bounds.outWidth, bounds.outHeight),
                     )
                     context.contentResolver.openInputStream(uri)?.use {
                         BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
@@ -231,85 +254,111 @@ fun GalleryViewerScreen(
         return
     }
 
-    BackHandler { onBack() }
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .systemBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    fun leaveGallery() {
+        if (library) library = false else onBack()
+    }
+    BackHandler { leaveGallery() }
+    LazyColumn(
+        modifier = modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 20.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro")
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { leaveGallery() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro")
+                }
+                Text(
+                    text = "Foto 360°",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
             }
+
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    if (library) library = false
+                    else if (canBrowse()) library = true
+                    else requestLibrary.launch(if (Build.VERSION.SDK_INT >= 34)
+                        arrayOf(readPermission, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+                        else arrayOf(readPermission))
+                },
+                shape = PillShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
+            ) {
+                Icon(Icons.Outlined.PhotoLibrary, contentDescription = null)
+                Spacer(Modifier.width(10.dp))
+                Text(if (library) "Solo album OrbisCam" else "Apri foto 360° dalla galleria", style = MaterialTheme.typography.titleSmall)
+            }
+
+            Spacer(Modifier.height(8.dp))
+            if (!library) Text(
+                "Solo panoramiche GPano. Per cercare in altri album consenti l’accesso alle foto.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { picker.launch("image/*") }) { Text("Apri un altro file") }
+                if (library && Build.VERSION.SDK_INT >= 34 && !granted(readPermission)) {
+                    TextButton(onClick = {
+                        requestLibrary.launch(arrayOf(readPermission, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED))
+                    }) { Text("Cambia selezione") }
+                }
+            }
+            OutlinedButton(
+                onClick = onOpenImport,
+                shape = PillShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+            ) {
+                Icon(Icons.Outlined.Image, contentDescription = null)
+                Spacer(Modifier.width(10.dp))
+                Text("Unisci scatti esistenti")
+            }
+
+            if (loading || scanning) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
+        }
+        item {
             Text(
-                text = "Visualizza Foto 360°",
-                style = MaterialTheme.typography.titleLarge,
+                if (library) "Galleria 360° (${recentFiles.size})" else "OrbisCam (${recentFiles.size})",
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
             )
+            if (recentFiles.isEmpty() && !scanning) {
+                Text("Nessuna foto GPano trovata tra le immagini accessibili.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
         }
-
-        Button(
-            onClick = { picker.launch("image/*") },
-            shape = PillShape,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp),
-        ) {
-            Icon(Icons.Outlined.PhotoLibrary, contentDescription = null)
-            Spacer(Modifier.width(10.dp))
-            Text("Apri foto 360° dalla galleria", style = MaterialTheme.typography.titleSmall)
-        }
-
-        OutlinedButton(
-            onClick = onOpenImport,
-            shape = PillShape,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp),
-        ) {
-            Icon(Icons.Outlined.Image, contentDescription = null)
-            Spacer(Modifier.width(10.dp))
-            Text("Unisci fotogrammi esistenti (Importa)")
-        }
-
-        if (loading) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
-
-        Card(shape = RoundedCornerShape(16.dp)) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Recenti in OrbisCam (${recentFiles.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                if (recentFiles.isEmpty()) {
-                    Text(
-                        text = "Nessuna foto 360° salvata localmente ancora. Scatta la prima dalla Home oppure aprine una dalla galleria.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    recentFiles.forEach { file ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { loadUri(file.uri, file.displayName) }
-                                .padding(vertical = 8.dp, horizontal = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Outlined.PanoramaPhotosphere, contentDescription = null, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(file.displayName, style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    "360°",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+        items(recentFiles, key = { it.uri.toString() }) { file ->
+            var thumb by remember(file.uri) { mutableStateOf<Bitmap?>(null) }
+            LaunchedEffect(file.uri) {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    thumb = withContext(Dispatchers.IO) {
+                        runCatching {
+                            context.contentResolver.loadThumbnail(file.uri, android.util.Size(240, 120), null)
+                        }.getOrNull()
                     }
+                }
+            }
+            Card(
+                onClick = { loadUri(file.uri, file.displayName) },
+                enabled = !loading,
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val preview = thumb
+                    if (preview == null) Icon(Icons.Outlined.PanoramaPhotosphere, null, Modifier.size(44.dp))
+                    else Image(preview.asImageBitmap(), null,
+                        Modifier.width(88.dp).height(44.dp).clip(RoundedCornerShape(8.dp)))
+                    Spacer(Modifier.width(12.dp))
+                    Text(file.displayName, style = MaterialTheme.typography.bodyMedium, maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1051,8 +1100,15 @@ fun CalibrationAndLensesScreen(
     val backLenses = remember(inventory) { inventory.backLenses.ifEmpty { inventory.lenses } }
     var selectedLens by remember { mutableStateOf(backLenses.firstOrNull()) }
     var stepIndex by remember { mutableIntStateOf(0) }
-    val doneSteps = remember(selectedLens?.id) { mutableStateListOf<Boolean>().apply { repeat(CALIB_POSES.size) { add(false) } } }
-    val stepCorners = remember(selectedLens?.id) { mutableStateListOf<Int>().apply { repeat(CALIB_POSES.size) { add(0) } } }
+    val progressByLens = remember {
+        inventory.lenses.associate { lens ->
+            lens.id to mutableStateListOf<Boolean>().apply { repeat(CALIB_POSES.size) { add(false) } }
+        }
+    }
+    val doneSteps = progressByLens[selectedLens?.id] ?: remember {
+        mutableStateListOf<Boolean>().apply { repeat(CALIB_POSES.size) { add(false) } }
+    }
+    var checking by remember { mutableStateOf(false) }
     var calibrating by remember { mutableStateOf(false) }
     var lastCheckMsg by remember(selectedLens?.id) { mutableStateOf<String?>(null) }
     var calibResultDialog by remember { mutableStateOf<CharucoCalibrationResult?>(null) }
@@ -1092,8 +1148,18 @@ fun CalibrationAndLensesScreen(
                     preview,
                     ic,
                 )
-                runCatching { cam.cameraControl.setZoomRatio(selectedLens?.targetZoomRatio ?: 1f) }
-                imageCapture = ic
+                // Never label a 1× capture as ultrawide if the logical camera refuses zoom.
+                val lens = selectedLens
+                val zoom = cam.cameraControl.setZoomRatio(lens?.targetZoomRatio ?: 1f)
+                zoom.addListener({
+                    if (lens == selectedLens) {
+                        runCatching { zoom.get() }
+                            .onSuccess { imageCapture = ic }
+                            .onFailure {
+                                Toast.makeText(context, "Lente non disponibile. Scegline un’altra.", Toast.LENGTH_SHORT).show()
+                            }
+                    }
+                }, ContextCompat.getMainExecutor(context))
             }.onFailure {
                 Toast.makeText(context, "Errore lente ${selectedLens?.id}: ${it.message}", Toast.LENGTH_SHORT).show()
             }
@@ -1159,6 +1225,10 @@ fun CalibrationAndLensesScreen(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                 )
+                Text(
+                    text = "${selectedLens?.role?.label.orEmpty()} · ID ${selectedLens?.id.orEmpty()}",
+                    color = GlassContent, style = MaterialTheme.typography.labelSmall,
+                )
                 LinearProgressIndicator(
                     progress = { (doneSteps.count { it }).toFloat() / CALIB_POSES.size },
                     modifier = Modifier
@@ -1182,6 +1252,7 @@ fun CalibrationAndLensesScreen(
                 }
                 IconButton(
                     onClick = { showLensesDialog = true },
+                    enabled = !checking && !calibrating,
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
@@ -1234,10 +1305,12 @@ fun CalibrationAndLensesScreen(
                         val lens = selectedLens
                         val lid = lens?.id ?: "0"
                         val lrole = lens?.role?.label ?: "Main Wide"
+                        val sessionFiles = doneSteps.indices.filter { doneSteps[it] }
+                            .map { "calib_%02d.jpg".format(it + 1) }.toSet()
                         calibrating = true
                         scope.launch {
                             val res = withContext(Dispatchers.IO) {
-                                CharucoCalibrator.calibrateDirectory(calibDir, lid, lrole)
+                                CharucoCalibrator.calibrateDirectory(calibDir, lid, lrole, sessionFiles)
                             }
                             if (res.ok) {
                                 OrbisCamPrefs.saveLensCalibrationJson(context, lid, res.json)
@@ -1246,7 +1319,7 @@ fun CalibrationAndLensesScreen(
                             calibResultDialog = res
                         }
                     },
-                    enabled = !calibrating,
+                    enabled = !calibrating && !checking,
                     shape = PillShape,
                 ) {
                     Text(if (calibrating) "Calibrazione OpenCV…" else "Calibra lente (OpenCV · $validCount scatti)")
@@ -1289,8 +1362,9 @@ fun CalibrationAndLensesScreen(
                         .size(76.dp)
                         .clip(CircleShape)
                         .border(4.dp, Color.White, CircleShape)
-                        .clickable {
+                        .clickable(enabled = !checking && !calibrating && imageCapture != null) {
                             val ic = imageCapture ?: return@clickable
+                            checking = true
                             val capturedLens = selectedLens
                             val capturedStep = stepIndex
                             val outFile = File(calibDir, "calib_%02d.jpg".format(capturedStep + 1))
@@ -1304,8 +1378,8 @@ fun CalibrationAndLensesScreen(
                                             val check = withContext(Dispatchers.IO) {
                                                 CharucoCalibrator.detectInFile(outFile)
                                             }
+                                            checking = false
                                             if (selectedLens != capturedLens) return@launch
-                                            stepCorners[capturedStep] = check.cornersDetected
                                             doneSteps[capturedStep] = check.ok
                                             lastCheckMsg = if (check.ok) "✓ ${check.message}" else "⚠ ${check.message}"
                                             val meta = JSONObject().apply {
@@ -1327,6 +1401,7 @@ fun CalibrationAndLensesScreen(
                                         }
                                     }
                                     override fun onError(exc: ImageCaptureException) {
+                                        checking = false
                                         Toast.makeText(context, "Errore: ${exc.message}", Toast.LENGTH_SHORT).show()
                                     }
                                 },
@@ -1380,7 +1455,9 @@ fun CalibrationAndLensesScreen(
             icon = { Icon(Icons.Outlined.Camera, contentDescription = null) },
             title = { Text("Scegli lente da calibrare") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Calibra una lente alla volta. Tieni ferma la tavola e varia angolo e distanza tra gli scatti. Per la seconda lente puoi ripartire da una posizione diversa.",
+                        style = MaterialTheme.typography.bodySmall)
                     inventory.lenses.forEach { l ->
                         val cal = OrbisCamPrefs.hasLensCalibration(context, l.id)
                         val isSel = l.id == selectedLens?.id
@@ -1391,7 +1468,7 @@ fun CalibrationAndLensesScreen(
                                 .background(if (isSel) Color(0x3338D39F) else Color.Transparent)
                                 .clickable {
                                     selectedLens = l
-                                    stepIndex = 0
+                                    stepIndex = progressByLens[l.id]?.indexOf(false)?.coerceAtLeast(0) ?: 0
                                     lastCheckMsg = null
                                     showLensesDialog = false
                                 }
@@ -1407,15 +1484,11 @@ fun CalibrationAndLensesScreen(
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Android non permette di riscrivere il firmware della camera: OrbisCam salva i parametri in orbiscam_calib/ e nelle preferenze dell'app, allegandoli automaticamente al session_meta.json di ogni registrazione.",
+                        text = "Ogni profilo è separato e viene allegato alle sessioni di fotogrammetria. Le foto 360° usano un ritaglio diverso e non richiedono questa calibrazione.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        text = "Output scatti:\n${calibDir.absolutePath}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                    )
+
                 }
             },
             confirmButton = {

@@ -1,6 +1,12 @@
 package com.n30dyn4m1c.photosphere
 
 import android.Manifest
+import android.graphics.Bitmap
+import com.n30dyn4m1c.photosphere.camera.SeamReview
+import com.n30dyn4m1c.photosphere.camera.SeamReviewDialog
+import com.n30dyn4m1c.photosphere.camera.SphereTarget
+import com.n30dyn4m1c.photosphere.camera.seamPreview
+import kotlinx.coroutines.runBlocking
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -38,6 +44,24 @@ class MainActivityUiTest {
 @RunWith(AndroidJUnit4::class)
 class PermissionMessageTest {
     @get:Rule val composeRule = createComposeRule()
+
+    @Test
+    fun selectOneRepairAcrossLongitudeBoundary() {
+        val photo = Bitmap.createBitmap(720, 360, Bitmap.Config.ARGB_8888)
+        photo.eraseColor(android.graphics.Color.RED)
+        val targets = listOf(SphereTarget(-180f, 0f), SphereTarget(15f, 86f))
+        val review = SeamReview(targets.map { it to seamPreview(photo, 0f, it) })
+        photo.recycle()
+        for ((_, preview) in review.regions) {
+            check(preview.getPixel(1, 1) == android.graphics.Color.RED)
+            check(preview.getPixel(478, 238) == android.graphics.Color.RED)
+        }
+        composeRule.setContent { SeamReviewDialog(review) }
+        composeRule.onNodeWithContentDescription("Zona 1").performClick()
+        composeRule.onNodeWithText("Guidami (1)").performClick()
+        check(review.choice.isCompleted)
+        check(runBlocking { review.choice.await() } == targets.takeLast(1))
+    }
 
     @Test
     fun rationaleOffersRetry() {

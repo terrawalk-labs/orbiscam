@@ -73,7 +73,7 @@ object SphereImageStore {
      * image of the run that is kept and it has already been through one
      * generation of JPEG on the way in.
      */
-    private const val SPHERE_JPEG_QUALITY = 95
+    private const val SPHERE_JPEG_QUALITY = 97
 
     /** Output options plus the cache file they will write to. */
     data class TempFrameRequest(

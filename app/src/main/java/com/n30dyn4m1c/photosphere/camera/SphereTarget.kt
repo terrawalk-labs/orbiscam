@@ -101,6 +101,12 @@ data class SphereTargetPlan(
 
     val size: Int get() = targets.size
 
+    internal fun withExtraTargets(extra: List<SphereTarget>): SphereTargetPlan =
+        if (extra.isEmpty()) this else copy(
+            targets = targets + extra,
+            rings = rings + listOf(size until size + extra.size),
+        )
+
     operator fun get(index: Int): SphereTarget = targets[index]
 
     fun getOrNull(index: Int): SphereTarget? = targets.getOrNull(index)

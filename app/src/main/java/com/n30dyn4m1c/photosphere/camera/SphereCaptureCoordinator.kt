@@ -139,6 +139,20 @@ class SphereCaptureCoordinator(
     /** Where the run currently is. Safe to read from composition. */
     val guidance: StateFlow<CaptureGuidance> = _guidance.asStateFlow()
 
+    /** Add a short guided pass without changing any existing frame index. */
+    suspend fun addSeamTargets(extra: List<SphereTarget>): Boolean = mutex.withLock {
+        val current = _guidance.value
+        val plan = current.plan ?: return@withLock false
+        if (!current.isComplete || isCapturing || current.retakeIndex != null ||
+            extra.size !in 1..2 || plan.size + extra.size > 96 ||
+            extra.any { !it.yawDegrees.isFinite() || it.pitchDegrees !in -90f..90f }
+        ) return@withLock false
+        epoch++
+        endDwell()
+        _guidance.value = current.copy(plan = plan.withExtraTargets(extra), activeIndex = plan.size)
+        true
+    }
+
     /** Keep the previous JPEG until a replacement has actually landed. */
     suspend fun toggleRetake(orientation: OrientationData): Boolean = mutex.withLock {
         if (isCapturing) return@withLock false

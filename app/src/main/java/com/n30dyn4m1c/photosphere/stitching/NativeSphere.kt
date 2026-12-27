@@ -26,11 +26,11 @@ internal object NativeSphere {
 
     private external fun render(
         frames: LongArray, geometry: DoubleArray, output: Long,
-        center: Float, pivot: Float, callback: Progress,
+        center: Float, pivot: Float, callback: Progress, repairs: FloatArray,
     ): Float
 
     fun stitch(
-        frames: List<DecodedFrame>, width: Int, center: Float, pivot: Float, progress: Progress,
+        frames: List<DecodedFrame>, width: Int, center: Float, pivot: Float, progress: Progress, repairs: FloatArray,
     ): EquirectangularRenderer.Rendered {
         val geometry = DoubleArray(frames.size * 11)
         val pointers = LongArray(frames.size) { i ->
@@ -42,7 +42,7 @@ internal object NativeSphere {
         }
         val canvas = Mat(width / 2, width, CvType.CV_8UC3)
         try {
-            val coverage = render(pointers, geometry, canvas.nativeObjAddr, center, pivot, progress)
+            val coverage = render(pointers, geometry, canvas.nativeObjAddr, center, pivot, progress, repairs)
             return EquirectangularRenderer.Rendered(canvas, coverage)
         } catch (e: Throwable) {
             canvas.release()

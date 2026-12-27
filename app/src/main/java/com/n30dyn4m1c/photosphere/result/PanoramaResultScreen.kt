@@ -152,7 +152,7 @@ fun PanoramaResultScreen(
 
     LaunchedEffect(sphere.file) {
         val decoded = withContext(Dispatchers.IO) {
-            decodePreview(sphere.file, PANO_TEXTURE_MAX_DIMENSION)
+            decodePreview(sphere.file)
         }
         panoBitmap?.recycle()
         panoBitmap = decoded
@@ -449,13 +449,13 @@ private fun Context.shareSphere(file: File): Boolean {
     }
 }
 
-private fun decodePreview(file: File, maxDimension: Int): Bitmap? {
+private fun decodePreview(file: File): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
     val options = BitmapFactory.Options().apply {
-        inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, maxDimension)
+        inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, panoramaTextureLimit(bounds.outWidth, bounds.outHeight))
     }
     return BitmapFactory.decodeFile(file.path, options)
 }

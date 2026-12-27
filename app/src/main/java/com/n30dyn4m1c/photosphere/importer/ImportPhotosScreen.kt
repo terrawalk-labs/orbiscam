@@ -110,10 +110,9 @@ fun ImportPhotosScreen(
     var stitchJob by remember { mutableStateOf<Job?>(null) }
     // Overlap strategy: the prototype's winner-takes-all lives here too, so
     // an import can be re-run with each strategy on the same photos.
-    // Debug builds default to the same crisp seam as the Blender room proof.
-    // Release keeps the shipped blend.
+    // Use the same registration and seam defaults as live capture.
     var seamMode by remember {
-        mutableStateOf(if (BuildConfig.DEBUG) SeamMode.WinnerTakeAll else SeamMode.Blend)
+        mutableStateOf(SeamMode.WinnerTakeAll)
     }
     // Progress travels as a flow: the stitcher reports from a worker thread,
     // and Compose state must not be written from there.
@@ -240,6 +239,9 @@ fun ImportPhotosScreen(
                         maxOutputWidth = deviceProfile.stitchMaxOutputWidth,
                         unsharpAmount = deviceProfile.unsharpAmount,
                         portraitRotationDegrees = optics.portraitRotationDegrees,
+                        useRefinement = true,
+                        localWarpAlignment = true,
+                        pivot = deviceProfile.pivot,
                         seamMode = seamMode,
                         crispPixelPick = StitcherBackend.isCrispPixelPick(context),
                         onProgress = { stitchProgress.value = it },

@@ -22,15 +22,10 @@
     -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <!--
-        Storage. On API 29+ the app writes through MediaStore and needs no
-        storage permission at all, so WRITE is capped at API 28 (the only
-        version that needs it). Nothing in the app ever reads the user's photo
-        library — frames and spheres live in the app's own cache until the user
-        exports them — so no READ permission is declared at all: not
-        READ_EXTERNAL_STORAGE and not READ_MEDIA_IMAGES, which also keeps the
-        Android 14+ selected-photos grant state from ever needing handling.
-    -->
+    <!-- Only requested when the user expands the GPano gallery beyond our own exports. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />

@@ -20,7 +20,7 @@ class ReplayResultTest {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         check(bounds.outWidth > 0 && frames.isNotEmpty())
-        val scores = frames.map { SharpnessSelection.laplacianVarianceOf(it) }.sorted()
+        val scores = frames.map { SharpnessSelection.detailScoreOf(it) }.sorted()
         android.util.Log.i("ReplayResult", "Sharpness distribution: $scores")
         val exported = runBlocking {
             val attempts = List(2) {

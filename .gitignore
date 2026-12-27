@@ -146,3 +146,14 @@ tools/offline_stitch/session_*/
 node_modules/
 dist/
 
+# Camera originals, exported panoramas and replay archives, at any depth.
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[dD][nN][gG]
+*.[aA][vV][iI][fF]
+*.[hH][eE][iI][fF]
+*.[zZ][iI][pP]
+capture_debug.json
+orbiscam_sessions/
+orbiscam_calib/
+replay/

@@ -13,6 +13,15 @@ Per controllare una registrazione dal computer vedi [prove sullo Xiaomi 11T Pro 
 
 > Le **Impostazioni** restano essenziali: ogni opzione ha un pulsante **`(i)`** che spiega ON/OFF e un pulsante **`Ripristina predefiniti`**.
 
+## Come ottenere una sfera più nitida
+
+- **Ruota attorno alla lente.** Scegli un punto a terra e tieni la lente sopra quel punto anche quando inclini il telefono. Aspetta la conferma prima di spostarti. A distanza ravvicinata, pochi centimetri di spostamento possono interrompere una linea lungo una giunzione.
+- **Scatto automatico.** In modalità normale OrbisCam confronta due scatti per punto e, sui profili compatibili, può farne un terzo. Conserva lo scatto più nitido con il suo orientamento. Il profilo generico sui telefoni con almeno 5 GiB di RAM privilegia la principale e, quando la memoria disponibile lo consente, legge gli scatti fino a 2048 px sul lato lungo. La sfera può arrivare a 6144 × 3072. Con poca memoria il profilo generico limita l’uscita a 4096 × 2048.
+- **Controlla le giunzioni.** Alla fine di una sfera completa con le impostazioni standard puoi vedere fino a due anteprime dove le immagini non concordano. Seleziona le zone problematiche e tocca *Guidami*. Riporta la lente nella posizione iniziale e segui la freccia. Gli scatti aggiuntivi si sommano ai precedenti. Tocca di nuovo il comando di unione per includerli. Se il risultato ti basta, scegli *Tieni la foto* per evitare una seconda elaborazione. Le segnalazioni sono stime e possono anche dipendere da riflessi o oggetti in movimento.
+- **Torcia.** Se la lente dispone del flash, tocca la torcia sotto il pulsante audio prima del primo punto. Lasciala nello stesso stato per tutta la sequenza. La luce ravvicinata può creare riflessi e ombre mobili. L’app la spegne in pausa e durante l’unione.
+- **Galleria.** In *Visualizza Foto 360°* l’album OrbisCam mostra le immagini con proiezione equirettangolare GPano. *Apri foto 360° dalla galleria* estende la ricerca alle foto autorizzate. Da Android 11 usa i metadati indicizzati dal sistema per gli altri album. Per file privi di tag o non ancora indicizzati usa *Apri un altro file*.
+- **Calibrazione.** Per la fotogrammetria scegli una lente dal pulsante fotocamera e completa le pose. Puoi cambiare lente e tornare alla precedente nella stessa schermata. Ogni profilo usa solo gli scatti validi di quella lente nella sessione corrente. Mantieni la tavola piana e ferma e cambia prospettiva tra le pose. La calibrazione 16:9 non viene applicata alle sfere 4:3.
+
 ## Flusso sul campo
 
 1. **Stampa il kit A4 al 100%** (no *Adatta alla pagina*, carta opaca su supporto rigido) — dettagli e generatore in [`calibration/README.md`](../calibration/README.md):

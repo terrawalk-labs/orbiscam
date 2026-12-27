@@ -8,10 +8,13 @@ import androidx.exifinterface.media.ExifInterface
 import com.n30dyn4m1c.photosphere.BuildConfig
 import com.n30dyn4m1c.photosphere.util.Logging
 import com.n30dyn4m1c.photosphere.PhotoSphereApplication
+import com.n30dyn4m1c.photosphere.camera.SphereTarget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.opencv.android.OpenCVLoader
 import org.opencv.android.Utils
@@ -32,7 +35,7 @@ import kotlin.math.tan
 private const val TAG = "PhotoSphereStitcher"
 
 /** Debug-only output cap. A 4096 px sphere with 38 frames takes minutes on low-end phones. */
-private const val DEBUG_MAX_OUTPUT_WIDTH = 4096
+private const val DEBUG_MAX_OUTPUT_WIDTH = 6144
 
 /** Debug palette for [PhotoSphereStitcher.stitchPhotos]' colour-frames mode. */
 private val DEBUG_FRAME_COLORS = listOf(
@@ -403,6 +406,7 @@ object PhotoSphereStitcher {
         centerLongitudeDegrees: Float = 0f,
         latitudeSpanDegrees: Float = 180f,
         centerLatitudeDegrees: Float = 0f,
+        onWeakSeams: (List<SphereTarget>) -> Unit = {},
         onProgress: (StitchProgress) -> Unit = {},
     ): Result<Bitmap> {
         // The span arguments size the canvas; degenerate values would otherwise
@@ -470,11 +474,7 @@ object PhotoSphereStitcher {
                 )
             }
 
-            frames.forEachIndexed { position, frame ->
-                ensureActive()
-                onProgress(StitchProgress(StitchStage.Reading, position, frames.size))
-
-                val read = readFrame(frame.file, maxInputDimension)
+            readInOrder(frames, maxInputDimension, onProgress) { position, frame, read ->
                 var image = read.image
 
                 // From here the frame is owned by this iteration: a failure
@@ -557,7 +557,7 @@ object PhotoSphereStitcher {
                         canvasWidth = canvasWidthFor(
                             frameWidthPx = image.cols(),
                             horizontalFovDegrees = horizontalFov,
-                            maxOutputWidth = maxOutputWidth,
+                            maxOutputWidth = effectiveMaxOutputWidth,
                             longitudeSpanDegrees = longitudeSpanDegrees,
                         )
                     }
@@ -590,6 +590,7 @@ object PhotoSphereStitcher {
             ) {
                 val job = currentCoroutineContext()
                 try {
+                    val repairs = FloatArray(4) { Float.NaN }
                     val rendered = NativeSphere.stitch(
                         decoded, canvasWidth, centerLongitudeDegrees, pivot.ratio.toFloat(),
                         NativeSphere.Progress { stage, done ->
@@ -601,12 +602,18 @@ object PhotoSphereStitcher {
                             }
                             onProgress(StitchProgress(step, done, if (stage == 2) canvasHeight else decoded.size))
                         },
+                        repairs,
                     )
                     try {
                         if (rendered.coverage >= 0.9999f) {
                             ensureActive()
                             onProgress(StitchProgress(StitchStage.Projecting))
                             applyUnsharpMask(rendered.canvas, unsharpAmount)
+                            val targets = repairs.asList().chunked(2).mapNotNull { (yaw, pitch) ->
+                                if (yaw.isFinite() && pitch in -90f..90f) SphereTarget(yaw, pitch) else null
+                            }
+                            Logging.i("Seam review: $targets")
+                            onWeakSeams(targets)
                             return@withContext Result.success(toBitmap(rendered.canvas))
                         }
                         Logging.w("Native sphere incomplete, retrying with coverage repair")
@@ -1023,6 +1030,37 @@ object PhotoSphereStitcher {
      * frame still in its sensor-native shape". See the rotation fallback in
      * [stitchPhotos].
      */
+    // Decode a bounded batch concurrently. A cancelled child may already own
+    // a native Mat, so join every worker before releasing unclaimed slots.
+    private suspend fun readInOrder(
+        frames: List<SphereFrame>,
+        maxDimension: Int,
+        onProgress: (StitchProgress) -> Unit,
+        consume: (Int, SphereFrame, ReadFrame) -> Unit,
+    ) {
+        val batch = if (Runtime.getRuntime().availableProcessors() >= 6 && maxDimension <= 2048) 3 else 1
+        for (start in frames.indices step batch) {
+            currentCoroutineContext().ensureActive()
+            onProgress(StitchProgress(StitchStage.Reading, start, frames.size))
+            val pending = arrayOfNulls<ReadFrame>(minOf(batch, frames.size - start))
+            try {
+                coroutineScope {
+                    for (slot in pending.indices) launch {
+                        pending[slot] = readFrame(frames[start + slot].file, maxDimension)
+                    }
+                }
+                for (slot in pending.indices) {
+                    currentCoroutineContext().ensureActive()
+                    val read = checkNotNull(pending[slot])
+                    pending[slot] = null
+                    consume(start + slot, frames[start + slot], read)
+                }
+            } finally {
+                pending.forEach { it?.image?.release() }
+            }
+        }
+    }
+
     private class ReadFrame(
         val image: Mat,
         val hasExifOrientation: Boolean,

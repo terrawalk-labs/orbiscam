@@ -162,7 +162,20 @@ data class SphereDeviceProfile(
                 } else if (isSamsungGalaxyS21()) {
                     SAMSUNG_S21
                 } else {
-                    DEFAULT
+                    val manager = context.getSystemService(android.app.ActivityManager::class.java)
+                    val memory = android.app.ActivityManager.MemoryInfo()
+                    manager.getMemoryInfo(memory)
+                    // Lens choice must be stable across a recreation mid-session.
+                    if (!manager.isLowRamDevice && memory.totalMem >= 5L * 1024 * 1024 * 1024) {
+                        val highDetail = !memory.lowMemory && memory.availMem >= 1100L * 1024 * 1024
+                        DEFAULT.copy(
+                            preferWidestCamera = false,
+                            stitchMaxInputDimension = if (highDetail) 2048 else 1024,
+                            stitchMaxOutputWidth = if (highDetail) 6144 else 4096,
+                            burstPerTarget = 3,
+                            unsharpAmount = .30f,
+                        )
+                    } else DEFAULT
                 }
             return if (BuildConfig.DEBUG) debugTuned(profile.copy(nightModeSupported = nightSupported)) else profile.copy(nightModeSupported = nightSupported)
         }

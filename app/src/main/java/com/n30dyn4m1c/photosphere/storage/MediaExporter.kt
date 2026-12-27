@@ -3,6 +3,7 @@ import com.n30dyn4m1c.photosphere.util.Logging
 
 import com.n30dyn4m1c.photosphere.orbiscam.OrbisCamPrefs
 import com.n30dyn4m1c.photosphere.orbiscam.PrivacyGpanoExporter
+import com.n30dyn4m1c.photosphere.metadata.GPanoReader
 import android.content.ContentValues
 import kotlinx.coroutines.sync.withLock
 import android.content.Context
@@ -70,26 +71,43 @@ object MediaExporter {
         }
 
 
-    /** App album, including exports from previous processes and app versions. */
-    fun savedPanoramas(context: Context): List<ExportedPanorama> {
-        val columns = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME)
-        val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
-            "${MediaStore.Images.Media.RELATIVE_PATH} = ? AND ${MediaStore.Images.Media.IS_PENDING} = 0"
-        else "${MediaStore.Images.Media.DATA} LIKE ?"
-        val path = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "$RELATIVE_PATH/"
-        else "${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)}/$ALBUM/%"
-        // Raw frame exports and little planets share the album, but are not spheres.
-        val names = "(${MediaStore.Images.Media.DISPLAY_NAME} LIKE 'panorama_%' OR " +
-            "${MediaStore.Images.Media.DISPLAY_NAME} LIKE 'gpano_%')"
-        return context.contentResolver.query(
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI, columns, "($selection) AND $names", arrayOf(path),
-            "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media._ID} DESC",
-        )?.use { cursor ->
+    /** Query on IO. Prefer indexed XMP so browsing does not reopen the whole library. */
+    fun savedPanoramas(
+        context: Context,
+        library: Boolean = false,
+        active: () -> Boolean = { true },
+    ): List<ExportedPanorama> {
+        val media = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val resolver = context.contentResolver
+        val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        val indexed = library && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        val path = if (modern) "$RELATIVE_PATH/"
+            else "${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)}/$ALBUM/%"
+        val album = if (modern) "relative_path = ?" else "_data LIKE ?"
+        val selection = when {
+            indexed -> "is_pending = 0 AND (xmp IS NOT NULL OR $album)"
+            library && modern -> "is_pending = 0"
+            library -> null
+            modern -> "is_pending = 0 AND $album"
+            else -> album
+        }
+        val columns = if (indexed) arrayOf("_id", "_display_name", "xmp", "relative_path")
+            else arrayOf("_id", "_display_name")
+        val args = if (library && !indexed) null else arrayOf(path)
+        return resolver.query(media, columns, selection, args, "date_added DESC, _id DESC")?.use { cursor ->
             buildList {
-                while (cursor.moveToNext()) add(ExportedPanorama(
-                    android.content.ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cursor.getLong(0)),
-                    cursor.getString(1),
-                ))
+                while (active() && cursor.moveToNext()) {
+                    val uri = android.content.ContentUris.withAppendedId(media, cursor.getLong(0))
+                    val packet = if (indexed) cursor.getBlob(2) else null
+                    // Newly published images may not have been indexed yet.
+                    val xmp = packet ?: runCatching {
+                        resolver.openInputStream(uri)?.use { ExifInterface(it).getAttributeBytes(ExifInterface.TAG_XMP) }
+                    }.getOrNull()
+                    if (GPanoReader.isPanorama(xmp)) {
+                        add(ExportedPanorama(uri, cursor.getString(1) ?: "Foto 360°",
+                            if (indexed) cursor.getString(3).orEmpty() else RELATIVE_PATH))
+                    }
+                }
             }
         }.orEmpty()
     }

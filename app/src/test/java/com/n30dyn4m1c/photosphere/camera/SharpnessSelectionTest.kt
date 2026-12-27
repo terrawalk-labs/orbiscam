@@ -41,4 +41,16 @@ class SharpnessSelectionTest {
     fun `frames too small to score are treated as flat`() {
         assertEquals(0f, SharpnessSelection.laplacianVariance(IntArray(2 * 2) { 0 }, 2, 2), 1e-6f)
     }
+
+    @Test
+    fun `coherent edges beat blur and high frequency noise`() {
+        fun score(pixel: (Int, Int) -> Int) = SharpnessSelection.detailScore(
+            IntArray(64 * 64) { i -> pixel(i % 64, i / 64).let { argb(it, it, it) } }, 64, 64,
+        )
+        val sharp = score { x, _ -> if (x % 16 < 8) 80 else 176 }
+        val blurred = score { x, _ -> 80 + 12 * kotlin.math.abs(x % 16 - 8) }
+        val noise = score { x, y -> if ((x + y) % 2 == 0) 105 else 151 }
+        assertTrue(sharp > blurred && blurred > noise)
+        assertEquals(0f, score { _, _ -> 128 }, 0f)
+    }
 }

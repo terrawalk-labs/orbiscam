@@ -45,6 +45,7 @@ class ResultLifecycleTest {
             sphere.file.delete()
             val saved = MediaExporter.savedPanoramas(context).filter { it.uri !in before }
             assertEquals(1, saved.size)
+            assertTrue(MediaExporter.savedPanoramas(context, library = true).any { it.uri == saved.single().uri })
             context.contentResolver.openInputStream(saved.single().uri)!!.use {
                 assertNotNull(android.graphics.BitmapFactory.decodeStream(it))
             }

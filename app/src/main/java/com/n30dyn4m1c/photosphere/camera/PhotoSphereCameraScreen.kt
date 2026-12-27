@@ -173,6 +173,7 @@ import com.n30dyn4m1c.photosphere.ui.theme.GlassSurface
 import com.n30dyn4m1c.photosphere.ui.theme.GlassSurfaceDim
 import com.n30dyn4m1c.photosphere.ui.theme.PillShape
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -327,8 +328,9 @@ fun PhotoSphereCameraScreen(
     // Debug-only night mode toggle. Available when the device profile provides a config.
     // Off by default; user opts in via the debug dropdown.
     var debugNightEnabled by rememberSaveable { mutableStateOf(false) }
-    // Debug-only flashlight (torch) toggle.
-    var debugTorchEnabled by rememberSaveable { mutableStateOf(false) }
+    var torchRequested by rememberSaveable { mutableStateOf(false) }
+    var torchOn by remember { mutableStateOf(false) }
+    var meteringTorch by remember { mutableStateOf(false) }
 
     // Which lens CameraX actually bound, and the shape of the buffer it is
     // producing. Both are only knowable once the bind has resolved, and both
@@ -370,6 +372,8 @@ fun PhotoSphereCameraScreen(
     // plan rather than re-anchoring it at a fresh bearing. The walk position
     // needs no saving: the coordinator moves off any target the buffer already
     // holds a frame for (see TargetSelection).
+    var seamReview by remember { mutableStateOf<SeamReview?>(null) }
+    var extraAngles by rememberSaveable { mutableStateOf(floatArrayOf()) }
     var planStartYawDegrees by rememberSaveable { mutableFloatStateOf(Float.NaN) }
 
     // How tall the output canvas is, as a span of latitude. A sphere covers the
@@ -553,6 +557,48 @@ fun PhotoSphereCameraScreen(
     // a background dispatcher.
     val stitchProgress = remember { MutableStateFlow(StitchProgress.Preparing) }
     var stitchJob by remember { mutableStateOf<Job?>(null) }
+    val torchCamera = boundCamera?.takeIf { it.cameraInfo.hasFlashUnit() && stitchJob == null }
+    // Observe the hardware, including shutdown by the HAL. CameraX resets the
+    // torch on close, so restore the user's choice on resume or a new binding.
+    androidx.lifecycle.compose.LifecycleResumeEffect(torchCamera) {
+        val camera = torchCamera
+        val observer = androidx.lifecycle.Observer<Int> { state ->
+            val wasOn = torchOn
+            torchOn = state == androidx.camera.core.TorchState.ON
+            if (wasOn && !torchOn && !meteringTorch) torchRequested = false
+        }
+        camera?.cameraInfo?.torchState?.observe(lifecycleOwner, observer)
+        val job = scope.launch {
+            if (camera == null) return@launch
+            snapshotFlow { torchRequested }.collect { wanted ->
+                if (!wanted && !torchOn) return@collect
+                val relock = isThreeALocked
+                meteringTorch = true
+                if (relock) setAeLocked(false)
+                try {
+                    val future = camera.cameraControl.enableTorch(wanted)
+                    withContext(Dispatchers.IO) { future.get(3, java.util.concurrent.TimeUnit.SECONDS) }
+                    delay(800)
+                } catch (e: Exception) {
+                    if (e is CancellationException && !kotlinx.coroutines.currentCoroutineContext().isActive) throw e
+                    Logging.w("Torch request failed", e)
+                    camera.cameraControl.enableTorch(false)
+                    torchRequested = false
+                    android.widget.Toast.makeText(context, "Torcia non disponibile", android.widget.Toast.LENGTH_SHORT).show()
+                } finally {
+                    if (relock && camera === boundCamera) setAeLocked(true)
+                    meteringTorch = false
+                }
+            }
+        }
+        onPauseOrDispose {
+            job.cancel()
+            camera?.cameraInfo?.torchState?.removeObserver(observer)
+            if (torchOn || torchRequested) camera?.cameraControl?.enableTorch(false)
+            torchOn = false
+        }
+    }
+
 
     /**
      * Changes at the sensor's rate and is therefore never read during
@@ -585,6 +631,7 @@ fun PhotoSphereCameraScreen(
     /** Clears the guidance state so the next sphere starts from scratch. */
     suspend fun resetGuidance() {
         coordinator.reset()
+        extraAngles = floatArrayOf()
         planStartYawDegrees = Float.NaN
         isHolding = false
         alignment = AlignmentState()
@@ -785,11 +832,11 @@ fun PhotoSphereCameraScreen(
             }
         val capture = ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-            .setJpegQuality(95)
+            .setJpegQuality(97)
             // Frames are stitched, so a flash firing on some of them would leave
             // seams no amount of blending can hide.
             .setFlashMode(ImageCapture.FLASH_MODE_OFF)
-            // Capture is capped to what the stitch can use: it reads ~1024 px
+            // Capture is capped to what the stitch can use: it reads up to ~2048 px
             // per frame, so a 50 MP still (the S23's main sensor at full size)
             // is pure waste — it is slower to write, slows the per-target burst,
             // and heats the phone up for nothing. 12 MP 4:3 is several times
@@ -992,7 +1039,7 @@ fun PhotoSphereCameraScreen(
                 // still fired mid-convergence is pinned to whatever exposure
                 // has been reached so far — on a dark scene, near black. A
                 // later manual unlock (brightness slider) does not re-arm this.
-                canTrigger = hasLockedOnce && (skipAdviceNow ||
+                canTrigger = hasLockedOnce && !meteringTorch && (skipAdviceNow ||
                     lensAdvice?.valid(coordinator.guidance.value.activeIndex, SystemClock.elapsedRealtime()) != true),
                 createPlan = { yawNow ->
                     // Rebuilt on the bearing it was originally anchored at
@@ -1003,7 +1050,7 @@ fun PhotoSphereCameraScreen(
                         if (planStartYawDegrees.isNaN()) yawNow else planStartYawDegrees
                     if (planStartYawDegrees.isNaN()) geotag.anchor()
                     planStartYawDegrees = startYaw
-                    val plan = if (BuildConfig.DEBUG) {
+                    val original = if (BuildConfig.DEBUG) {
                         DebugTargetPlans.fullSphere(currentFieldOfView, startYaw = startYaw)
                     } else {
                         SphereTargetPlan.createForFieldOfView(
@@ -1012,6 +1059,9 @@ fun PhotoSphereCameraScreen(
                             scope = captureScope,
                         )
                     }
+                    val plan = original.withExtraTargets(extraAngles.asList().chunked(2).map {
+                        SphereTarget(it[0], it[1])
+                    })
                     Logging.i("Plan laid: startYaw=${startYaw.roundToInt()}° targets=${plan.size} type=${if (BuildConfig.DEBUG) DebugTargetPlans.getSavedType(context).label else captureScope}")
                     buffer.debugCaptureFovDegrees = floatArrayOf(
                         currentFieldOfView.horizontalDegrees, currentFieldOfView.verticalDegrees,
@@ -1179,6 +1229,7 @@ fun PhotoSphereCameraScreen(
             // pixels: the capture attitude is what places it on the sphere.
             val frames = buffer.frames.value.map { frame ->
             SphereFrame(
+                index = frame.index,
                 file = frame.file,
                 pose = CameraPose(
                     yawDegrees = frame.yawDegrees,
@@ -1283,7 +1334,8 @@ fun PhotoSphereCameraScreen(
                     }
                 }
             } else {
-                // Kotlin PhotoSphereStitcher (default)
+                val centerYaw = planStartYawDegrees.takeIf { it.isFinite() } ?: 0f
+                var suggestions = emptyList<SphereTarget>()
                 PhotoSphereStitcher.stitchPhotos(
                     frames = frames,
                     horizontalFovDegrees = fieldOfView.horizontalDegrees,
@@ -1318,16 +1370,37 @@ fun PhotoSphereCameraScreen(
                     // every 360 viewer opens — and the ±180° wrap directly
                     // behind them. (GPano stays centred at 0: the metadata
                     // describes the image's own columns, not the sensor's.)
-                    centerLongitudeDegrees = if (planStartYawDegrees.isNaN()) {
-                        0f
-                    } else {
-                        planStartYawDegrees
-                    },
+                    centerLongitudeDegrees = centerYaw,
+                    onWeakSeams = { suggestions = it },
                     latitudeSpanDegrees = latitudeSpanDegrees,
                     centerLatitudeDegrees = 0f,
                 ) { stitchProgress.value = it }
                     .onSuccess { sphere ->
                         val stitched = try {
+                            // Offer one optional pass, only for completed live spheres.
+                            // The user can keep this very render without recomputing it.
+                            if (suggestions.isNotEmpty() && extraAngles.isEmpty() &&
+                                coordinator.guidance.value.isComplete && frames.size + suggestions.size <= 96
+                            ) {
+                                val review = withContext(Dispatchers.Default) {
+                                    SeamReview(suggestions.map { it to seamPreview(sphere, centerYaw, it) })
+                                }
+                                seamReview = review
+                                val chosen = try {
+                                    review.choice.await()
+                                } finally {
+                                    seamReview = null
+                                }
+                                if (chosen.isNotEmpty() && coordinator.addSeamTargets(chosen)) {
+                                    extraAngles = chosen.flatMap { listOf(it.yawDegrees, it.pitchDegrees) }.toFloatArray()
+                                    SphereImageStore.writeDebugCaptureSummary(
+                                        context, buffer.sessionId.value, fieldOfView.horizontalDegrees,
+                                        fieldOfView.verticalDegrees, optics.portraitRotationDegrees,
+                                        "FULL_SPHERE", coordinator.guidance.value.totalTargets,
+                                    )
+                                    return@onSuccess
+                                }
+                            }
                             withContext(Dispatchers.IO) {
                                 SphereImageStore.writeStitchedSphere(
                                     context = context,
@@ -1388,11 +1461,7 @@ fun PhotoSphereCameraScreen(
                         // request: the result screen can re-stitch without
                         // this screen, so the params travel with the sphere.
                         // The frame list is read at tap time, not now.
-                        val centerLongitude = if (planStartYawDegrees.isNaN()) {
-                            0f
-                        } else {
-                            planStartYawDegrees
-                        }
+                        val centerLongitude = centerYaw
                         onSphereReady(
                             stitched,
                             RestitchOffer(
@@ -1442,7 +1511,10 @@ fun PhotoSphereCameraScreen(
             },
         )
     }
-    if (stitchJob != null) {
+    val review = seamReview
+    if (review != null) {
+        SeamReviewDialog(review)
+    } else if (stitchJob != null) {
         StitchingDialog(
             progress = stitchState,
             onCancel = { stitchJob?.cancel() },
@@ -1517,6 +1589,10 @@ fun PhotoSphereCameraScreen(
                 onIgnoreShift = lensMove?.takeIf { showMoveText }?.let { { skipAdvice = true } },
                 hint = if (displayMove != null) {
                     if (showMoveText) stringResource(displayMove!!.label) else ""
+                } else if (extraAngles.isNotEmpty() && !run.isComplete && !hintHolding && imageCapture != null &&
+                    tracker.isSensorAvailable && accuracy.allowsCapture
+                ) {
+                    "Segui la freccia e centra il punto aggiuntivo dalla posizione iniziale."
                 } else if (run.capturedTargets < 2 && !hintHolding && imageCapture != null &&
                     tracker.isSensorAvailable && accuracy.allowsCapture
                 ) {
@@ -1623,17 +1699,17 @@ fun PhotoSphereCameraScreen(
                 frameCount = bufferedFrames.size,
                 canSaveFrames = bufferedFrames.isNotEmpty() && stitchJob == null,
                 onSaveFrames = { showSaveFramesDialog = true },
-                // HUD dropdown (night mode + flashlight), shown in all builds
+                // Night mode is available in all builds.
                 showDebugDropdown = true,
                 nightModeConfig = deviceProfile.nightMode,
                 nightModeEnabled = debugNightEnabled,
                 nightModeSupported = deviceProfile.nightModeSupported,
                 onToggleNightMode = { debugNightEnabled = !debugNightEnabled },
-                torchEnabled = debugTorchEnabled,
+                torchEnabled = torchOn,
+                torchAvailable = torchCamera != null,
+                torchBusy = alignment.isCapturing || meteringTorch,
                 onToggleTorch = {
-                    val next = !debugTorchEnabled
-                    debugTorchEnabled = next
-                    boundCamera?.cameraControl?.enableTorch(next)
+                    torchRequested = !torchRequested
                 },
                 isCapturingNightBurst = alignment.isCapturing && debugNightEnabled && deviceProfile.nightMode != null && deviceProfile.nightModeSupported,
                 nightBurstProgress = if (alignment.isCapturing && debugNightEnabled && deviceProfile.nightMode != null && deviceProfile.nightModeSupported) {
@@ -1846,13 +1922,15 @@ fun CaptureHud(
     canSaveFrames: Boolean,
     onSaveFrames: () -> Unit,
     modifier: Modifier = Modifier,
-    /** HUD dropdown: flashlight and night mode. */
+    /** Night mode and optional diagnostics. */
     showDebugDropdown: Boolean = true,
     nightModeConfig: NightFrameMerger.Config? = null,
     nightModeEnabled: Boolean = true,
     nightModeSupported: Boolean = true,
     onToggleNightMode: () -> Unit = {},
     torchEnabled: Boolean = false,
+    torchAvailable: Boolean = false,
+    torchBusy: Boolean = false,
     onToggleTorch: () -> Unit = {},
     isCapturingNightBurst: Boolean = false,
     nightBurstProgress: Float = 0f,
@@ -1913,6 +1991,23 @@ fun CaptureHud(
                         Text(stringResource(if (retaking) R.string.retake_cancel else R.string.retake_here),
                             color = Color.White, style = MaterialTheme.typography.labelMedium)
                     }
+                }
+            }
+        }
+
+        var showAdvanced by rememberSaveable { mutableStateOf(false) }
+        if (torchAvailable) {
+            Surface(
+                modifier = Modifier.align(Alignment.TopEnd).padding(end = 20.dp, top = 78.dp),
+                shape = CircleShape,
+                color = if (torchEnabled) Color(0xFFFFD66B) else GlassSurface,
+            ) {
+                IconButton(onClick = onToggleTorch, enabled = !torchBusy) {
+                    Icon(
+                        if (torchEnabled) Icons.Filled.FlashlightOn else Icons.Filled.FlashlightOff,
+                        contentDescription = if (torchEnabled) "Spegni torcia" else "Accendi torcia",
+                        tint = if (torchEnabled) Color.Black else GlassContent,
+                    )
                 }
             }
         }
@@ -2010,7 +2105,7 @@ fun CaptureHud(
                             } else {
                                 Icon(
                                     imageVector = Icons.Filled.ExpandMore,
-                                    contentDescription = "Options",
+                                    contentDescription = "Opzioni di scatto",
                                     tint = GlassContentDim,
                                     modifier = Modifier.size(22.dp),
                                 )
@@ -2041,41 +2136,24 @@ fun CaptureHud(
                                     )
                                     Spacer(Modifier.width(12.dp))
                                     Text(
-                                        if (nightModeSupported) "Night mode" else "Night mode (unsupported)",
+                                        if (nightModeSupported) "Modalità notte" else "Notte non disponibile",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = if (nightModeSupported) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
                                     )
                                 }
                             },
-                            onClick = { if (nightModeAvailable) onToggleNightMode() },
+                            onClick = { onToggleNightMode(); debugMenuExpanded = false },
                             enabled = nightModeAvailable,
                         )
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(
-                                        imageVector = if (torchEnabled) Icons.Filled.FlashlightOn else Icons.Filled.FlashlightOff,
-                                        contentDescription = null,
-                                        tint = if (torchEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    Text("Flashlight", style = MaterialTheme.typography.bodyMedium)
-                                    Spacer(Modifier.width(12.dp))
-                                    Text(
-                                        if (torchEnabled) "ON" else "OFF",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (torchEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            },
-                            onClick = { onToggleTorch() },
-                            enabled = true,
-                        )
+                        if (BuildConfig.DEBUG) {
+                            DropdownMenuItem(
+                                text = { Text(if (showAdvanced) "Nascondi opzioni tecniche" else "Opzioni tecniche") },
+                                onClick = {
+                                    showAdvanced = !showAdvanced
+                                    debugMenuExpanded = false
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -2118,7 +2196,7 @@ fun CaptureHud(
             // exactly while the user was aiming, and nine buttons in one Row
             // overflowed a phone's width. Present from the start and
             // scrollable, the layout no longer moves under the aim.
-            if (BuildConfig.DEBUG) {
+            if (BuildConfig.DEBUG && showAdvanced) {
                 DebugSwitches(
                     distortionEnabled = distortionEnabled,
                     onToggleDistortion = onToggleDistortion,
@@ -2140,10 +2218,9 @@ fun CaptureHud(
                     onTogglePerceptualSeam = onTogglePerceptualSeam,
                 )
             }
-            // Keep both actions in place from the beginning. Availability changes
-            // without moving the hint, exposure slider, or shutter controls.
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                TextButton(onClick = onSaveFrames, enabled = canSaveFrames) {
+            // Reserve the slot to prevent the hint from moving after the first shot.
+            Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+                if (frameCount > 0) TextButton(onClick = onSaveFrames, enabled = canSaveFrames) {
                     Icon(
                         imageVector = Icons.Outlined.SaveAlt,
                         contentDescription = null,
@@ -2899,26 +2976,26 @@ suspend fun ImageCapture.saveFrame(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (bestScore <= 0f) throw e
+                if (shotOrientations.isEmpty()) throw e
                 Logging.w("Keeping an earlier burst candidate", e)
                 break
             }
             val pose = shotPose(dwellOrientation, atShutter ?: currentOrientation())
             shotOrientations += pose
             if (requests.size == 1) break
-            val score = withContext(Dispatchers.Default) { SharpnessSelection.laplacianVarianceOf(request.file) }
+            val score = withContext(Dispatchers.Default) { SharpnessSelection.detailScoreOf(request.file) }
             // Never replace an on-target shot with a sharper image of the
             // next subject if the user started turning during the burst.
-            if (i > 0 && bestScore > 0f && shotOrientations[bestIndex] === dwellOrientation &&
+            if (i > 0 && shotOrientations[bestIndex] === dwellOrientation &&
                 pose !== dwellOrientation
             ) break
             if (score > bestScore) {
                 bestIndex = i
                 bestScore = score
             }
-            // High detail AND still at the original aim. Flat surfaces and
-            // uncertain poses keep the full burst for comparison.
-            if (score >= 90f && pose === dwellOrientation && atShutter?.hasFix == true) break
+            // Always compare two. Spend a third exposure on soft texture,
+            // not a blank wall where there is nothing to rank.
+            if (i >= 1 && (bestScore >= 90f || bestScore < 1f) && pose === dwellOrientation && atShutter?.hasFix == true) break
         }
 
         // A null commit means the frame belonged to a session that has since

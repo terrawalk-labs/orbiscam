@@ -278,7 +278,7 @@ private fun PhotoSphereApp(modifier: Modifier = Modifier) {
                 val sample = com.n30dyn4m1c.photosphere.stitching.sampleSizeFor(
                     bounds.outWidth.coerceAtLeast(1),
                     bounds.outHeight.coerceAtLeast(1),
-                    com.n30dyn4m1c.photosphere.result.PANO_TEXTURE_MAX_DIMENSION,
+                    com.n30dyn4m1c.photosphere.result.panoramaTextureLimit(bounds.outWidth, bounds.outHeight),
                 )
                 externalContentResolver?.openInputStream(u)?.use { stream ->
                     val opts = BitmapFactory.Options().apply { inSampleSize = sample }

@@ -113,7 +113,9 @@ object CharucoCalibrator {
     /**
      * Calibrates camera intrinsics & distortion from all `calib_*.jpg/.png` frames in [dir].
      */
-    fun calibrateDirectory(dir: File, lensId: String, lensRole: String): CharucoCalibrationResult {
+    fun calibrateDirectory(
+        dir: File, lensId: String, lensRole: String, sessionFiles: Set<String>? = null,
+    ): CharucoCalibrationResult {
         if (!dir.isDirectory) {
             return CharucoCalibrationResult(false, message = "Cartella calibrazione assente")
         }
@@ -123,7 +125,7 @@ object CharucoCalibrator {
 
         val files = dir.listFiles()
             ?.filter {
-                it.isFile &&
+                it.isFile && (sessionFiles == null || it.name in sessionFiles) &&
                     it.name.startsWith("calib_") &&
                     it.extension.lowercase(Locale.US) in setOf("jpg", "jpeg", "png")
             }
@@ -238,6 +240,15 @@ object CharucoCalibrator {
             val cx = cameraMatrix.get(0, 2)[0]
             val cy = cameraMatrix.get(1, 2)[0]
 
+            // Identical or almost front-facing poses can give a low RMS but
+            // an implausible pinhole model for square-pixel phone images.
+            if (fx <= 0 || fy <= 0 || fx / fy !in 0.9..1.1 ||
+                cx !in 0.0..imgSize.width || cy !in 0.0..imgSize.height
+            ) {
+                return CharucoCalibrationResult(false, message =
+                    "Geometria instabile. Varia di più angolo e distanza dalla tavola.")
+            }
+
             val dArr = DoubleArray(distCoeffs.total().toInt())
             distCoeffs.get(0, 0, dArr)
             val k1 = dArr.getOrElse(0) { 0.0 }
@@ -307,7 +318,7 @@ object CharucoCalibrator {
             val quality = when {
                 rms < 0.8 -> "Ottima!"
                 rms < 1.5 -> "Buona"
-                else -> "Errore alto: rifai gli scatti più inclinati/mossi"
+                else -> "Errore alto. Cambia inclinazione e tieni il telefono fermo durante lo scatto."
             }
             return CharucoCalibrationResult(
                 ok = rms.isFinite() && rms < 1.5,

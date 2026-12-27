@@ -442,4 +442,26 @@ class SphereCaptureCoordinatorTest {
         assertNull(c.guidance.value.retakeIndex)
         assertTrue(c.guidance.value.isComplete)
     }
+
+    @Test
+    fun `extra views preserve every original and become guided targets only after completion`() = runTest {
+        val coordinator = coordinator()
+        val extra = listOf(SphereTarget(45f, 0f), SphereTarget(-45f, 0f))
+        coordinator.feed(0f, 0L)
+        assertFalse(coordinator.addSeamTargets(extra))
+        buffered.addAll(plan.targets.indices)
+        coordinator.feed(0f, 100L)
+        assertTrue(coordinator.addSeamTargets(extra))
+        val state = coordinator.guidance.value
+        assertEquals(plan.size, state.activeIndex)
+        assertEquals(plan.targets + extra, state.plan!!.targets)
+        assertEquals(buffered, state.captured)
+        assertFalse(state.isComplete)
+        assertFalse(coordinator.addSeamTargets(extra))
+        val shot = coordinator.holdUntilCapture(45f, 200L)
+        assertEquals(plan.size, shot.index)
+        buffered += shot.index
+        assertTrue(coordinator.onCaptured(shot.token, buffered.toSet(), sample(45f)))
+        assertEquals(plan.size + 1, coordinator.guidance.value.activeIndex)
+    }
 }

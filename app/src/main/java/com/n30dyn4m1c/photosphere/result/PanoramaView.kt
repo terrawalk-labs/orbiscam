@@ -39,8 +39,11 @@ private const val DRAG_SENSITIVITY_DEGREES = 160f
 /** Pitch is clamped inside ±[PITCH_LIMIT_DEGREES]: at ±90° the mapping degenerates. */
 private const val PITCH_LIMIT_DEGREES = 89f
 
-/** Long edge the equirectangular texture is decoded to. A sphere is 2:1, so 2048 → 2048×1024. */
-const val PANO_TEXTURE_MAX_DIMENSION = 2048
+/** A 6144×3072 ARGB preview takes 72 MiB before the GPU copy. */
+internal fun panoramaTextureLimit(width: Int, height: Int): Int =
+    if (Runtime.getRuntime().maxMemory() >= 256L * 1024 * 1024 &&
+        width in 1..6144 && height in 1..3072
+    ) 6144 else 4096
 
 /**
  * A pannable, zoomable inside-out view of an equirectangular sphere.
@@ -239,7 +242,15 @@ private class SphereRenderer : GLSurfaceView.Renderer {
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+        val limit = IntArray(1)
+        GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, limit, 0)
+        val texture = if (limit[0] in 1 until maxOf(bitmap.width, bitmap.height)) {
+            val scale = limit[0].toFloat() / maxOf(bitmap.width, bitmap.height)
+            Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1),
+                (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+        } else bitmap
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, texture, 0)
+        if (texture !== bitmap) texture.recycle()
         // The bitmap lives on the Kotlin heap for the caller's decode lifecycle;
         // GL has its own copy now.
         textureReady = true

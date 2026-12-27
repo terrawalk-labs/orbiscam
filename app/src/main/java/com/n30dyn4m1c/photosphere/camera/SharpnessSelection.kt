@@ -13,9 +13,8 @@ import java.io.File
  *
  * Every shot in a burst is captured at the same locked exposure, focus and
  * colour, so they differ only in what handheld motion did to them. The one to
- * keep is the sharpest, judged by the variance of the Laplacian — the classic
- * focus/sharpness metric: edges push the Laplacian response up, so a frame with
- * crisp edges scores higher than one blurred by shake.
+ * keep is the sharpest. Score coherent gradients across a wider central
+ * region, so that isolated sensor noise is less likely to win a dark burst.
  *
  * Frames are scored at the resolution the stitch reads them at, not at a
  * thumbnail. Handheld shake on a 12 MP still is typically a few pixels of
@@ -32,10 +31,10 @@ object SharpnessSelection {
      * stitch's own input size, so the score sees exactly the blur the sphere
      * will show.
      */
-    const val SCORE_FULL_FRAME_LONG_EDGE: Int = 2000
+    const val SCORE_FULL_FRAME_LONG_EDGE: Int = 2048
 
     /** Fraction of each axis, centred, that is decoded and scored. */
-    const val SCORE_CENTER_FRACTION: Float = 0.5f
+    const val SCORE_CENTER_FRACTION: Float = 0.65f
 
     /**
      * Index of the sharpest of [files], decoded and scored; the first on a tie.
@@ -49,7 +48,7 @@ object SharpnessSelection {
         var best = 0
         var bestScore = Float.NEGATIVE_INFINITY
         files.forEachIndexed { index, file ->
-            val score = laplacianVarianceOf(file)
+            val score = detailScoreOf(file)
             if (score > bestScore) {
                 best = index
                 bestScore = score
@@ -96,7 +95,32 @@ object SharpnessSelection {
         return 0.299 * r + 0.587 * g + 0.114 * b
     }
 
-    internal fun laplacianVarianceOf(file: File): Float {
+    /** Sobel energy with a noise floor and a cap on each edge's influence. */
+    internal fun detailScore(pixels: IntArray, width: Int, height: Int): Float {
+        if (width < 3 || height < 3) return 0f
+        val rows = Array(3) { IntArray(width) }
+        var sum = 0L
+        for (y in 0 until height) {
+            val bottom = rows[y % 3]
+            for (x in 0 until width) {
+                val rgb = pixels[y * width + x]
+                bottom[x] = (77 * (rgb shr 16 and 255) + 150 * (rgb shr 8 and 255) + 29 * (rgb and 255)) shr 8
+            }
+            if (y < 2) continue
+            val top = rows[(y + 1) % 3]
+            val mid = rows[(y + 2) % 3]
+            for (x in 1 until width - 1) {
+                val a = bottom[x + 1] - top[x - 1]
+                val b = top[x + 1] - bottom[x - 1]
+                val gx = a + b + 2 * (mid[x + 1] - mid[x - 1])
+                val gy = a - b + 2 * (bottom[x] - top[x])
+                sum += (gx * gx + gy * gy - 32 * 32).coerceIn(0, 384 * 384)
+            }
+        }
+        return sum.toFloat() / (16f * (width - 2) * (height - 2))
+    }
+
+    internal fun detailScoreOf(file: File): Float {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return 0f
@@ -134,7 +158,7 @@ object SharpnessSelection {
         val pixels = IntArray(width * height)
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
         bitmap.recycle()
-        return laplacianVariance(pixels, width, height)
+        return detailScore(pixels, width, height)
     }
 
     /** The centred [fraction] of a [width] × [height] image, at least 1 px. */
