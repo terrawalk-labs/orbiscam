@@ -8,6 +8,8 @@
   App Android per <strong>foto sferiche 360°</strong> (<code>GPano</code>), <strong>video fotogrammetrici</strong> con sensori/GPS/audio e <strong>calibrazione ChArUco OpenCV</strong> on-device.
 </p>
 
+[Catalogo sensori e metadati in JSON](docs/sensors.json) · Sorgenti, unità, orologi, colonne CSV, percorsi e campi opzionali per foto 360° e fotogrammetria.
+
 <p align="center">
   <a href="https://github.com/terrawalk-labs/orbiscam/releases/latest"><img src="https://img.shields.io/github/v/release/terrawalk-labs/orbiscam?label=APK&style=flat-square" alt="Latest APK" /></a>
   <img src="https://img.shields.io/badge/License-MIT-38d39f?style=flat-square" alt="MIT License" />

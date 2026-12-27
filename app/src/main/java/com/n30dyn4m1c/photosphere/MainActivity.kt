@@ -21,6 +21,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material3.TextButton
+import com.n30dyn4m1c.photosphere.orbiscam.SessionGallery
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -209,6 +216,7 @@ private enum class Entry {
     Viewer,
     Import,
     Photogrammetry,
+    Sessions,
     Calibration,
 }
 
@@ -453,12 +461,15 @@ private fun PhotoSphereApp(modifier: Modifier = Modifier) {
                     Logging.i("Entry: Photogrammetry")
                     entry = Entry.Photogrammetry
                 },
+                onSessions = { entry = Entry.Sessions },
                 onCalibration = {
                     Logging.i("Entry: Calibration")
                     entry = Entry.Calibration
                 },
                 onOpenSettings = { showSettings = true },
             )
+
+            entry == Entry.Sessions -> SessionGallery { entry = null }
 
             entry == Entry.Viewer -> GalleryViewerScreen(
                 onOpenImport = { entry = Entry.Import },
@@ -516,6 +527,7 @@ private fun EntryChooser(
     onCapture: () -> Unit,
     onViewer: () -> Unit,
     onPhotogrammetry: () -> Unit,
+    onSessions: () -> Unit,
     onCalibration: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -524,9 +536,10 @@ private fun EntryChooser(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 28.dp),
+                .systemBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 56.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -552,87 +565,32 @@ private fun EntryChooser(
                 modifier = Modifier.padding(top = 4.dp, bottom = 28.dp),
             )
 
-            // 1. Scatta Foto 360° (Google Maps JPEG GPano)
-            Button(
-                onClick = onCapture,
-                shape = PillShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(62.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.PhotoCamera,
-                    contentDescription = null,
-                    modifier = Modifier.size(24.dp),
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = "Scatta Foto 360°",
-                    style = MaterialTheme.typography.titleMedium,
-                )
+            @Composable
+            fun section(title: String, action: String, photo: Boolean, start: () -> Unit, browse: () -> Unit) {
+                Text(title, style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(start, Modifier.weight(1f).heightIn(min = 56.dp), shape = PillShape,
+                        contentPadding = PaddingValues(8.dp)) {
+                        Icon(if (photo) Icons.Outlined.PhotoCamera else Icons.Outlined.Videocam, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(action)
+                    }
+                    FilledTonalButton(browse, Modifier.weight(1f).heightIn(min = 56.dp), shape = PillShape,
+                        contentPadding = PaddingValues(8.dp)) {
+                        Icon(if (photo) Icons.Outlined.PanoramaPhotosphere else Icons.Outlined.VideoLibrary, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Visualizza")
+                    }
+                }
             }
-
-            // 2. Visualizza Foto 360° (Galleria + Viewer + Importa)
-            FilledTonalButton(
-                onClick = onViewer,
-                shape = PillShape,
-                modifier = Modifier
-                    .padding(top = 14.dp)
-                    .fillMaxWidth()
-                    .height(62.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.PanoramaPhotosphere,
-                    contentDescription = null,
-                    modifier = Modifier.size(24.dp),
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = "Visualizza Foto 360°",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
-
-            // 3. Registra Video + Audio + Sensori + GPS
-            FilledTonalButton(
-                onClick = onPhotogrammetry,
-                shape = PillShape,
-                modifier = Modifier
-                    .padding(top = 14.dp)
-                    .fillMaxWidth()
-                    .height(62.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Videocam,
-                    contentDescription = null,
-                    modifier = Modifier.size(24.dp),
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = "Registra Video + Sensori",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
-
-            // 4. Calibrazione facoltativa (guida visiva scacchiera)
-            FilledTonalButton(
-                onClick = onCalibration,
-                shape = PillShape,
-                modifier = Modifier
-                    .padding(top = 14.dp)
-                    .fillMaxWidth()
-                    .height(62.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.GridOn,
-                    contentDescription = null,
-                    modifier = Modifier.size(24.dp),
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = "Calibrazione facoltativa",
-                    style = MaterialTheme.typography.titleMedium,
-                )
+            section("Foto 360°", "Scatta", true, onCapture, onViewer)
+            section("Fotogrammetria", "Registra", false, onPhotogrammetry, onSessions)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onCalibration, modifier = Modifier.padding(top = 36.dp)) {
+                Icon(Icons.Outlined.GridOn, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Calibrazione")
             }
         }
         IconButton(

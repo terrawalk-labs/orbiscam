@@ -39,6 +39,8 @@ data class RecorderStats(
     val gpsSamples: Long = 0,
     val markersCount: Int = 0,
     val elapsedSec: Long = 0,
+    val motionWarning: String? = null,
+    val step: Int = 0,
 )
 
 /** Sensor timestamps use elapsed realtime. Camera timestamps may use a separate clock. */
@@ -73,6 +75,7 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
         val ts = result[CaptureResult.SENSOR_TIMESTAMP] ?: return
         if (realtimeCamera && ts < startMonoNs) return
         val physical = if (Build.VERSION.SDK_INT >= 28) result[CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID] else null
+        exposureNs = result[CaptureResult.SENSOR_EXPOSURE_TIME] ?: 0L
         val crop = result[CaptureResult.SCALER_CROP_REGION]
         val row = listOf(
             ts, result.frameNumber, result[CaptureResult.SENSOR_EXPOSURE_TIME],
@@ -82,7 +85,8 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
             result[CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE], physical,
             crop?.left, crop?.top, crop?.right, crop?.bottom,
             result[CaptureResult.CONTROL_AF_STATE], result[CaptureResult.CONTROL_AE_STATE],
-            result[CaptureResult.CONTROL_AWB_STATE],
+            result[CaptureResult.CONTROL_AWB_STATE], result[CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION],
+            result[CaptureResult.FLASH_STATE], result[CaptureResult.SENSOR_FRAME_DURATION],
         )
         frames?.write(row.joinToString(",", postfix = "\n") { it?.toString().orEmpty() })
         if (Build.VERSION.SDK_INT >= 28) {
@@ -108,6 +112,10 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
 
     private val gpxPoints = mutableListOf<Triple<Double, Double, Pair<Double, String>>>()
     private val markers = JSONArray()
+    private var step = 0
+    private var guide = SurveyGuide.FREE
+    private var angularRate = 0.0
+    private var exposureNs = 0L
 
     private var accelCount = 0L
     private var gyroCount = 0L
@@ -120,6 +128,9 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
     @SuppressLint("MissingPermission")
     @Synchronized
     fun startSession(
+        audioTrack: Boolean,
+        microphone: Boolean,
+        torch: Boolean,
         cameraId: String,
         infinityRequested: Boolean,
         lockRequested: Boolean,
@@ -128,6 +139,9 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
         eisDisabledRequested: Boolean,
         dualCamRequested: Boolean,
         label: String = "session",
+        route: SurveyGuide = SurveyGuide.FREE,
+        tagSideMm: Double? = null,
+        tagPairM: Double? = null,
     ): File {
         if (recording) stopSession()
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
@@ -138,6 +152,10 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
         activeDir = dir
         recording = true
         meta = JSONObject()
+        step = 0
+        guide = route
+        angularRate = 0.0
+        exposureNs = 0L
         frameCount = 0L
         lastStatsNs = 0L
         startMonoNs = SystemClock.elapsedRealtimeNanos()
@@ -159,12 +177,12 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
             write("timestamp_ns,elapsed_s,qx,qy,qz,qw\n")
         }
         gpsWriter = BufferedWriter(FileWriter(File(dir, "gps.csv"))).apply {
-            write("timestamp_ns,elapsed_s,lat,lon,alt_m,accuracy_m,speed_ms,bearing_deg,utc_iso\n")
+            write("timestamp_ns,elapsed_s,lat,lon,alt_m,accuracy_m,speed_ms,bearing_deg,utc_iso,provider,vertical_accuracy_m,speed_accuracy_ms,bearing_accuracy_deg\n")
         }
 
         val calJson = OrbisCamPrefs.getLensCalibrationJson(context, lensId)
         frames = File(dir, "frame_timestamps.csv").bufferedWriter().apply {
-            write("timestamp_ns,frame_number,exposure_ns,iso,focal_mm,focus_diopters,rolling_shutter_skew_ns,ois_mode,eis_mode,physical_id,crop_left,crop_top,crop_right,crop_bottom,af_state,ae_state,awb_state\n")
+            write("timestamp_ns,frame_number,exposure_ns,iso,focal_mm,focus_diopters,rolling_shutter_skew_ns,ois_mode,eis_mode,physical_id,crop_left,crop_top,crop_right,crop_bottom,af_state,ae_state,awb_state,ev_index,flash_state,frame_duration_ns\n")
         }
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         val camera = manager.getCameraCharacteristics(cameraId)
@@ -191,7 +209,20 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
                 put("factory_distortion_android", JSONArray(it))
             }
             put("app", "OrbisCam")
-            put("schema_version", "1.2.0")
+            put("kind", SESSION_KIND)
+            put("schema_version", "1.5.0")
+            put("guide", guide.name)
+            put("passes", JSONArray())
+            tagSideMm?.let { put("apriltag_side_m", it / 1000.0) }
+            tagPairM?.let { put("apriltag_00_01_m", it) }
+            put("audio_track_requested", audioTrack)
+            put("initial_microphone", microphone)
+            put("initial_torch", torch)
+            put("controls", JSONArray())
+            camera[CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP]?.let { put("ev_step", it.toDouble()) }
+            optics[CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE]?.let {
+                put("sensor_size_mm", JSONArray(listOf(it.width, it.height)))
+            }
             put("started_utc", startWallIso)
             put("start_elapsed_realtime_ns", startMonoNs)
             put("clock_source", "SystemClock.elapsedRealtimeNanos")
@@ -212,6 +243,8 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
         worker = thread
         val handler = Handler(thread.looper)
         val streams = mapOf(
+            Sensor.TYPE_GRAVITY to ("gravity" to "gx_ms2,gy_ms2,gz_ms2"),
+            Sensor.TYPE_LINEAR_ACCELERATION to ("linear_accel" to "ax_ms2,ay_ms2,az_ms2"),
             Sensor.TYPE_PRESSURE to ("pressure" to "pressure_hpa"),
             Sensor.TYPE_GAME_ROTATION_VECTOR to ("game_rotation" to "qx,qy,qz,qw"),
             Sensor.TYPE_GYROSCOPE_UNCALIBRATED to ("gyro_raw" to "gx_rads,gy_rads,gz_rads,bx,by,bz"),
@@ -253,15 +286,38 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
     }
 
     @Synchronized
-    fun addMarker(note: String) {
+    fun control(name: String, enabled: Boolean) {
         if (!recording) return
-        val nowNs = SystemClock.elapsedRealtimeNanos()
+        meta.optJSONArray("controls")?.put(JSONObject().apply {
+            put("timestamp_ns", SystemClock.elapsedRealtimeNanos())
+            put("name", name)
+            put("enabled", enabled)
+        })
+    }
+
+    @Synchronized
+    fun completePass() {
+        if (!recording || step !in guide.prompts.indices || !meta.has("video_start_elapsed_ns")) return
+        meta.getJSONArray("passes").put(JSONObject().apply {
+            put("step", step)
+            put("prompt", guide.prompts[step])
+            put("completed_ns", SystemClock.elapsedRealtimeNanos())
+        })
+        step++
+        emitStats()
+    }
+
+    @Synchronized
+    fun addMarker(note: String, nowNs: Long = SystemClock.elapsedRealtimeNanos(), baseline: Double? = null, objectMeters: Double? = null) {
+        if (!recording || nowNs < startMonoNs) return
         val elapsedS = (nowNs - startMonoNs) / 1e9
         markers.put(
             JSONObject().apply {
                 put("timestamp_ns", nowNs)
                 put("elapsed_s", "%.3f".format(Locale.US, elapsedS).toDouble())
-                put("utc_iso", isoUtcNow())
+                put("utc_iso", isoUtcNow(Date(System.currentTimeMillis() - (SystemClock.elapsedRealtimeNanos() - nowNs) / 1000000)))
+                if (markers.length() > 0 && baseline != null) put("camera_distance_from_previous_m", baseline)
+                objectMeters?.let { put("object_length_m", it) }
                 put("note", note.ifBlank { "Punto di misura / marker" })
             }
         )
@@ -312,6 +368,8 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
             gpsSamples = gpsCount,
             markersCount = markers.length(),
             elapsedSec = elapsed,
+            motionWarning = motionHint(angularRate, exposureNs),
+            step = step,
         )
     }
 
@@ -323,6 +381,7 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
         val el = (ts - startMonoNs) / 1e9
         extra[event.sensor.type]?.let { writer ->
             val count = when (event.sensor.type) {
+                Sensor.TYPE_GRAVITY, Sensor.TYPE_LINEAR_ACCELERATION -> 3
                 Sensor.TYPE_PRESSURE -> 1
                 Sensor.TYPE_GAME_ROTATION_VECTOR -> 4
                 else -> 6
@@ -344,6 +403,8 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
             Sensor.TYPE_GYROSCOPE -> {
                 gyroWriter?.write("$ts,$el,${event.values[0]},${event.values[1]},${event.values[2]}\n")
                 gyroCount++
+                val (x, y, z) = event.values
+                angularRate = 0.85 * angularRate + 0.15 * kotlin.math.sqrt((x*x + y*y + z*z).toDouble())
             }
             Sensor.TYPE_MAGNETIC_FIELD -> {
                 magWriter?.write("$ts,$el,${event.values[0]},${event.values[1]},${event.values[2]}\n")
@@ -371,7 +432,11 @@ class PhotogrammetrySessionRecorder(private val context: Context) : SensorEventL
         val el = (ts - startMonoNs) / 1e9
         val iso = isoUtcNow(Date(location.time))
         gpsWriter?.write(
-            "$ts,$el,${location.latitude},${location.longitude},${location.altitude},${location.accuracy},${location.speed},${location.bearing},$iso\n"
+            "$ts,$el,${location.latitude},${location.longitude},${location.altitude},${location.accuracy},${location.speed},${location.bearing},$iso,${location.provider}," +
+                listOf(location.verticalAccuracyMeters.takeIf { location.hasVerticalAccuracy() },
+                    location.speedAccuracyMetersPerSecond.takeIf { location.hasSpeedAccuracy() },
+                    location.bearingAccuracyDegrees.takeIf { location.hasBearingAccuracy() })
+                    .joinToString(",", postfix = "\n") { it?.toString().orEmpty() }
         )
         gpxPoints.add(Triple(location.latitude, location.longitude, location.altitude to iso))
         gpsCount++

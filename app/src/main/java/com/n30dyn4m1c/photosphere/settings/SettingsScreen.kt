@@ -172,7 +172,7 @@ fun SettingsScreen(
             )
             TextButton(onClick = {
                 OrbisCamPrefs.resetAllDefaults(context)
-                sphereGps = false
+                sphereGps = true
                 stripExif = OrbisCamPrefs.DEFAULT_STRIP_EXIF
                 disableEis = OrbisCamPrefs.DEFAULT_DISABLE_EIS
                 recordAudio = OrbisCamPrefs.DEFAULT_RECORD_AUDIO
@@ -399,7 +399,7 @@ fun SettingsScreen(
         OutlinedButton(
             onClick = {
                 OrbisCamPrefs.resetAllDefaults(context)
-                sphereGps = false
+                sphereGps = true
                 stripExif = OrbisCamPrefs.DEFAULT_STRIP_EXIF
                 disableEis = OrbisCamPrefs.DEFAULT_DISABLE_EIS
                 recordAudio = OrbisCamPrefs.DEFAULT_RECORD_AUDIO

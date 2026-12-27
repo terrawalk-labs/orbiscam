@@ -56,6 +56,20 @@ static Vec4f motion(float dx, float dy, float dz, bool flat = false, bool verify
 }
 
 int main() {
+    {
+        Camera cached{};
+        cached.gray = Mat(256, 256, CV_8U);
+        randu(cached.gray, Scalar(0), Scalar(255));
+        cached.image = cached.gray;
+        Features first, second, replaced;
+        first.detect(cached, true);
+        second.detect(cached);
+        CV_Assert(!first.descriptors.empty() && first.descriptors.data == second.descriptors.data);
+        cached.gray.setTo(0);
+        replaced.detect(cached);
+        CV_Assert(replaced.keys.empty());
+        clearPrepared();
+    }
     setNumThreads(2);
     for (V shift :
          {V(), V(.09, 0, 0), V(-.09, 0, 0), V(0, .09, 0), V(0, -.09, 0), V(0, 0, .1), V(0, 0, -.1)}) {

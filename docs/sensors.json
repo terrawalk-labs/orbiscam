@@ -1,0 +1,344 @@
+{
+  "kind": "orbiscam.photogrammetry",
+  "schema_version": "1.5.0",
+  "storage": {
+    "base": "getExternalFilesDir(null) oppure filesDir",
+    "session": "orbiscam_sessions/<timestamp>_<label>/",
+    "calibration": "orbiscam_calib/lens_<id>/calibration.json",
+    "export": "ZIP sessione. Conservare tutti i file insieme al video."
+  },
+  "reading": [
+    "Le sorgenti sono tentate se disponibili e autorizzate. File assenti, vuoti o con sola intestazione non sono misure di zero.",
+    "Periodo richiesto in µs, 0 significa massima velocità. Fallback a 10000 µs su eccezione. Calcolare la frequenza effettiva dai timestamp.",
+    "Assi dispositivo Android X destra, Y alto, Z uscente dallo schermo in orientamento naturale. Non sono assi del video.",
+    "Sensori e posizione usano tempo monotono in ns, elapsed_s dalla partenza sessione. Confrontare Camera2 solo se camera_clock vale elapsed_realtime. video_start_elapsed_ns indica il callback Start, non una sincronizzazione esatta.",
+    "Nessuna mappa di profondità diretta. Usare parallasse tra immagini e una baseline misurata per la scala."
+  ],
+  "streams": [
+    {
+      "source": "TYPE_ACCELEROMETER",
+      "file": "accel.csv",
+      "requested_period_us": 10000,
+      "units": "m/s², inclusa gravità",
+      "columns": [
+        "timestamp_ns",
+        "elapsed_s",
+        "ax_ms2",
+        "ay_ms2",
+        "az_ms2"
+      ]
+    },
+    {
+      "source": "TYPE_GYROSCOPE",
+      "file": "gyro.csv",
+      "requested_period_us": 10000,
+      "units": "rad/s",
+      "columns": [
+        "timestamp_ns",
+        "elapsed_s",
+        "gx_rads",
+        "gy_rads",
+        "gz_rads"
+      ]
+    },
+    {
+      "source": "TYPE_MAGNETIC_FIELD",
+      "file": "mag.csv",
+      "requested_period_us": 10000,
+      "units": "µT",
+      "columns": [
+        "timestamp_ns",
+        "elapsed_s",
+        "mx_ut",
+        "my_ut",
+        "mz_ut"
+      ]
+    },
+    {
+      "source": "TYPE_ROTATION_VECTOR",
+      "file": "rotation.csv",
+      "requested_period_us": 10000,
+      "units": "quaternione xyzw, riferimento magnetico",
+      "columns": [
+        "timestamp_ns",
+        "elapsed_s",
+        "qx",
+        "qy",
+        "qz",
+        "qw"
+      ]
+    },
+    {
+      "source": "TYPE_GAME_ROTATION_VECTOR",
+      "file": "game_rotation.csv",
+      "requested_period_us": 10000,
+      "units": "quaternione xyzw, yaw relativo con deriva",
+      "columns": [
+        "timestamp_ns",
+        "elapsed_s",
+        "qx",
+        "qy",
+        "qz",
+        "qw"
+      ]
+    },
+    {
+      "source": "TYPE_GRAVITY",
+      "file": "gravity.csv",
+      "requested_period_us": 10000,
+      "units": "m/s²",
+      "columns": [
+        "timestamp_ns",
+        "elapsed_s",
+        "gx_ms2",
+        "gy_ms2",
+        "gz_ms2"
+      ]
+    },
+    {
+      "source": "TYPE_LINEAR_ACCELERATION",
+      "file": "linear_accel.csv",
+      "requested_period_us": 10000,
+      "units": "m/s², gravità sottratta",
+      "columns": [
+        "timestamp_ns",
+        "elapsed_s",
+        "ax_ms2",
+        "ay_ms2",
+        "az_ms2"
+      ]
+    },
+    {
+      "source": "TYPE_PRESSURE",
+      "file": "pressure.csv",
+      "requested_period_us": 50000,
+      "units": "hPa",
+      "columns": [
+        "timestamp_ns",
+        "elapsed_s",
+        "pressure_hpa"
+      ]
+    },
+    {
+      "source": "TYPE_GYROSCOPE_UNCALIBRATED",
+      "file": "gyro_raw.csv",
+      "requested_period_us": 0,
+      "units": "rad/s, bias bx by bz in rad/s",
+      "columns": [
+        "timestamp_ns",
+        "elapsed_s",
+        "gx_rads",
+        "gy_rads",
+        "gz_rads",
+        "bx",
+        "by",
+        "bz"
+      ]
+    },
+    {
+      "source": "TYPE_ACCELEROMETER_UNCALIBRATED",
+      "file": "accel_raw.csv",
+      "requested_period_us": 0,
+      "units": "m/s², bias bx by bz in m/s²",
+      "columns": [
+        "timestamp_ns",
+        "elapsed_s",
+        "ax_ms2",
+        "ay_ms2",
+        "az_ms2",
+        "bx",
+        "by",
+        "bz"
+      ]
+    },
+    {
+      "source": "LocationManager",
+      "file": "gps.csv",
+      "requested_min_ms": {
+        "GPS_PROVIDER": 500,
+        "NETWORK_PROVIDER": 1000
+      },
+      "derived": "track.gpx",
+      "note": "Posizione facoltativa. Bearing indica direzione di marcia. Verificare accuracy_m.",
+      "columns": [
+        "timestamp_ns",
+        "elapsed_s",
+        "lat",
+        "lon",
+        "alt_m",
+        "accuracy_m",
+        "speed_ms",
+        "bearing_deg",
+        "utc_iso",
+        "provider",
+        "vertical_accuracy_m",
+        "speed_accuracy_ms",
+        "bearing_accuracy_deg"
+      ]
+    },
+    {
+      "source": "Camera2 CaptureResult",
+      "file": "frame_timestamps.csv",
+      "note": "Metadati per risultato, campi mancanti se non disponibili. EV = ev_index × ev_step. Nessuna corrispondenza 1:1 garantita con i campioni MP4.",
+      "columns": [
+        "timestamp_ns",
+        "frame_number",
+        "exposure_ns",
+        "iso",
+        "focal_mm",
+        "focus_diopters",
+        "rolling_shutter_skew_ns",
+        "ois_mode",
+        "eis_mode",
+        "physical_id",
+        "crop_left",
+        "crop_top",
+        "crop_right",
+        "crop_bottom",
+        "af_state",
+        "ae_state",
+        "awb_state",
+        "ev_index",
+        "flash_state",
+        "frame_duration_ns"
+      ]
+    },
+    {
+      "source": "Camera2 STATISTICS_OIS_SAMPLES",
+      "file": "ois_samples.csv",
+      "note": "Solo con campioni di stabilizzazione ottica. Spostamento in pixel.",
+      "columns": [
+        "timestamp_ns",
+        "frame_number",
+        "x_shift_px",
+        "y_shift_px"
+      ]
+    },
+    {
+      "source": "MediaExtractor",
+      "file": "video_pts.csv",
+      "note": "PTS del video in microsecondi sulla timeline MP4.",
+      "columns": [
+        "timestamp_us",
+        "sample_index",
+        "key_frame"
+      ]
+    },
+    {
+      "source": "CameraX Recorder",
+      "file": "video.mp4",
+      "note": "Video e traccia microfono opzionale con RECORD_AUDIO. Può includere intervalli silenziosi."
+    }
+  ],
+  "metadata": {
+    "session_meta.json": {
+      "keys": [
+        "ae_awb_lock_requested",
+        "app",
+        "apriltag_00_01_m",
+        "apriltag_side_m",
+        "audio_track_requested",
+        "calibration_status",
+        "camera_clock",
+        "camera_id",
+        "camera_result_count",
+        "clock_source",
+        "controls",
+        "device_sdk",
+        "dual_cam_requested",
+        "eis_disabled_requested",
+        "ev_step",
+        "factory_distortion_android",
+        "factory_intrinsics_sensor_px",
+        "focus_infinity_requested",
+        "frame_source",
+        "guide",
+        "initial_microphone",
+        "initial_torch",
+        "kind",
+        "lens_calibration",
+        "lens_calibration_raw",
+        "lens_facing",
+        "lens_id",
+        "lens_role",
+        "ois_disabled_requested",
+        "passes",
+        "pre_correction_array",
+        "schema_version",
+        "sensor_orientation_deg",
+        "sensor_size_mm",
+        "start_elapsed_realtime_ns",
+        "started_utc",
+        "video_start_elapsed_ns",
+        "video_start_source"
+      ],
+      "controls": [
+        "timestamp_ns",
+        "name",
+        "enabled"
+      ],
+      "names": [
+        "microphone",
+        "torch"
+      ],
+      "note": "Campi opzionali secondo hardware e versione. Intrinseci di fabbrica in pixel del sensore, calibrazione ChArUco su foto. Verificare crop, rotazione e risoluzione prima di applicarli al video.",
+      "guide": [
+        "INDOOR",
+        "OUTDOOR",
+        "FREE"
+      ],
+      "passes": [
+        "step",
+        "prompt",
+        "completed_ns"
+      ],
+      "references": "Passi confermati manualmente, indice da zero e orologio monotono. AprilTag 36h11 M00–M07 fissi. Lato esterno nero comune in metri (conversione dai mm della UI) e distanza M00–M01 tra centri in metri, entrambi opzionali."
+    },
+    "markers.json": {
+      "fields": [
+        "timestamp_ns",
+        "elapsed_s",
+        "utc_iso",
+        "note",
+        "camera_distance_from_previous_m",
+        "object_length_m"
+      ],
+      "note": "camera_distance_from_previous_m indica lo spostamento rettilineo della lente dal marker precedente. object_length_m è una misura indipendente descritta nella nota. Entrambi facoltativi."
+    }
+  },
+  "sphere": {
+    "orientation": [
+      "TYPE_GAME_ROTATION_VECTOR",
+      "TYPE_ROTATION_VECTOR"
+    ],
+    "temporary": "cacheDir/sphere_sessions/<id>/frame_NNN.jpg, EXIF UserComment",
+    "archive": {
+      "manifest.json": [
+        "file",
+        "index",
+        "yaw",
+        "pitch",
+        "roll",
+        "hfov",
+        "vfov",
+        "matrix"
+      ],
+      "capture_debug.json": "riepilogo se presente"
+    },
+    "angles": "gradi",
+    "geotag": {
+      "sources": [
+        "GPS_PROVIDER",
+        "TYPE_ROTATION_VECTOR",
+        "GeomagneticField"
+      ],
+      "fields": [
+        "EXIF GPSLatitude",
+        "EXIF GPSLongitude",
+        "XMP GPano:PoseHeadingDegrees"
+      ],
+      "note": "Metadati opzionali. Heading del centro rispetto al nord geografico se affidabile, non lo yaw relativo."
+    },
+    "output": "cacheDir/spheres/ e Pictures/360Panoramas/ dopo il salvataggio"
+  }
+}

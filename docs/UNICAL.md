@@ -2,12 +2,43 @@
 
 Per partire sceglierei **un tratto dal 30A verso il 31C**. Mi interessano sia la facciata sia il modo in cui si arriva all’ingresso. Voglio vedere dove finisce la rampa, quale spigolo rimane visibile girando l’angolo e su quale piano sbuca il percorso. Una ripresa breve che riesco a ricostruire subito vale più di un pomeriggio di video tutti con lo stesso problema.
 
+## Procedura ripetibile, anche senza voce
+
+Prima del REC tocca **Percorso**. Scegli **Interno** o **Esterno** e usa **Avanti** al termine di ciascun passaggio. I sei suggerimenti restano sul video di anteprima e le conferme vengono datate nei metadati. Puoi terminare prima o usare **Libero**. L'avviso di mosso confronta velocità angolare e tempo di esposizione. Non rileva tutti gli spostamenti, le superfici mancanti o la perdita di fuoco.
+
+### Due fogli o un metro
+
+- Se possibile porta [M00](../calibration/print_kit_a4/A4_01_apriltag_id00.pdf) e [M01](../calibration/print_kit_a4/A4_02_apriltag_id01.pdf). Stampa senza adattamento su due A4, fissali piatti su supporti stabili consentiti e controlla che i quadrati neri abbiano lo stesso lato. Misura il lato esterno nero in **mm** (nominale 160). Inseriscilo in OrbisCam. I tag M00–M07 devono avere ID diversi e restare fissi.
+- Se usi la coppia misura anche la distanza rettilinea tra i centri in **metri**. Come prova scegli due punti alla stessa altezza a qualche metro di distanza. Riprendi da vicino il primo foglio intero con contesto, poi trasla a sinistra e a destra lentamente. Ripeti sul secondo mantenendo il video continuo tra i due. I tag devono risultare leggibili in più fotogrammi. La scala viene stimata sul PC.
+- Senza fogli lascia vuoti i due campi e usa due posizioni della **lente** misurate come descritto sotto. Non inserire altre note in mezzo ai due marker. Tieni il telefono fermo qualche secondo su entrambi.
+- Tieni da parte una misura indipendente. Inquadra per esempio i due stipiti e salva una **Nota / misura** con gli estremi descritti e la **Lunghezza oggetto** in metri. Questa serve per controllare il modello. Se il valore ricostruito è 1,16 m e quello misurato è 1,20 m, hai 4 cm di differenza in quel punto. Ripeti il controllo lontano dalla partenza.
+
+### Interno
+
+1. Parti su una zona riconoscibile. Cammina lungo il perimetro con la camera obliqua verso la stanza. Supera gli angoli con piccoli archi. Fai rimanere gli stessi dettagli in almeno tre viste da posizioni diverse.
+2. Attraversa la zona centrale su una traiettoria sfalsata. Gira attorno agli ostacoli. Per collegare due stanze guarda la porta da entrambi i lati durante il passaggio, conservando dettagli comuni.
+3. Ripeti tratti più bassi e più alti con una parte di parete già acquisita nel quadro. Evita un giro di solo pavimento o soffitto. Torna al punto iniziale dalla direzione di partenza e fermati.
+
+### Esterno
+
+1. Percorri un tratto di facciata con base, aperture e un elemento riconoscibile. Fai un arco all'angolo mantenendo entrambe le pareti in vista.
+2. Torna su una linea più distante o più vicina e inclina verso l'alto includendo ancora parte del primo passaggio. Conserva nel quadro un pilastro o un'insegna per disambiguare le finestre ripetute.
+3. Collega i dettagli di rampe, soglie e scale al tratto generale, poi torna a un riferimento. Se devi cambiare clip ripeti alcuni metri con gli stessi riferimenti. Lo Studio elabora ciascuna sessione separatamente.
+
+### Luce e lenti
+
+Preferisci luce stabile e diffusa. Una posa lunga aumenta il rischio di mosso. Troppi ISO riducono i dettagli fini. Con finestre bruciate prova una piccola compensazione EV negativa e controlla le ombre. La torcia può aiutare da vicino ma crea riflessi e ombre mobili. Questi parametri aiutano la leggibilità dei dettagli, non forniscono da soli una distanza.
+
+Mantieni la principale 1× per la sequenza continua. Se serve un'inquadratura più ampia esegui un secondo passaggio separato con la grandangolare e gli stessi riferimenti. Non serve fermare il video ad ogni angolo. Una panoramica da un solo centro è utile come contesto ma non fornisce la parallasse di una traslazione. Fronte e retro vedono normalmente scene diverse. Due posteriori sarebbero utili come stereo con campi comuni, sincronizzazione e calibrazione reciproca.
+
+Per analizzare la sessione usa il [flusso locale UniCal Walk](https://github.com/terrawalk-labs/unical-walk/blob/main/docs/MISURE_MULTIVISTA.md). Controlla prima i tratti senza pose e i passaggi deboli. Riprendili con più luce, un riferimento stabile e una traiettoria laterale. Per approfondire consulta [COLMAP](https://colmap.github.io/tutorial.html), [AprilTag](https://github.com/AprilRobotics/apriltag) e [Android multi-camera](https://developer.android.com/media/camera/camera2/multi-camera).
+
 ## Prima di partire
 
 - Pulisci la lente principale, carica il telefono e libera qualche GB. Gira una prova di un minuto. Moltiplica la dimensione della cartella per i minuti che prevedi di fare e tieni spazio aggiuntivo per i panorami. Nel test da 33 scatti, il solo ZIP occupava circa 110 MiB.
 - Porta un metro. Misura da terra al centro della lente impugnando il telefono come lo terrai durante il giro. Segnati il valore e l’eventuale cambio di altezza. Se usi un supporto misura di nuovo.
 - Scegli luce diffusa, idealmente con poca gente. Evita pioggia sulla lente, sole basso davanti alla camera e passaggi pieni di persone. Non includere conversazioni, volti o targhe se puoi evitarlo. Tieni privati i file grezzi.
-- In **Registra Video + Sensori** consenti fotocamera e posizione precisa. Consenti il microfono se vuoi dettare misure. Attiva la posizione di Android. All’aperto aspetta un fix prima del giro utile.
+- In **Fotogrammetria → Registra** consenti fotocamera e posizione precisa. Consenti il microfono se vuoi dettare misure. Attiva la posizione di Android. All’aperto aspetta un fix prima del giro utile.
 - Seleziona la posteriore principale **1×**. Abilita **Disattiva EIS e OIS** e controlla che compaia **SfM**. Tieni la stessa lente e lo stesso orientamento fisico per tutta la clip. Preferisco il lato lungo orizzontale per prendere insieme facciata e terreno. Se il telefono è montato verticale fai tutto il tratto così.
 - L’app prova UHD, poi FHD e HD in base alla configurazione disponibile. Nelle [prove sull’11T Pro](../device-profiles/xiaomi-11t-pro/README.md) ha registrato 3840 × 2160 a 30 fps. Controlla il primo file. Evita zoom digitale, cambi di lente e filtri.
 - Lascia **Fuoco a infinito** spento per ingressi, scale, corridoi e dettagli vicini. Per i soli edifici lontani puoi provarlo e controllare che le scritte restino nitide. **Blocca esposizione e bianco al REC** solo con luce uniforme. Prima di REC aspetta che l’immagine sia stabile. Entrando sotto il ponte lascia che si adatti.
@@ -19,9 +50,15 @@ Per partire sceglierei **un tratto dal 30A verso il 31C**. Mi interessano sia la
 2. Avvia REC. Controlla che **A** e **G** crescano e che arrivino campioni **GPS**. Tieni fermo il telefono per 2–3 secondi. Poi, da fermo, fai una piccola rotazione fluida verso un riferimento e torna indietro. Serve a confrontare il movimento visibile con il giroscopio. Ripeti alla fine.
 3. Cammina a circa 0,7–1 m/s, con due mani, gomiti vicini al corpo e altezza regolare. Tieni il telefono leggermente obliquo rispetto alla direzione di marcia. Fai scorrere gli oggetti nell’inquadratura senza inseguirli a scatti. Se leggi un’insegna solo da fermo, rallenta.
 4. Per il primo tratto punta a 45–90 secondi con almeno 30 m di spostamento netto a cielo aperto se l’incertezza del GPS è circa 5 m. Lo Studio cerca almeno cinque fix coerenti. Tornare subito nello stesso punto può lasciare poca distanza utile per la scala. L’andata e il ritorno puoi farli in due clip.
-5. Fermati prima di aggiungere una **Nota / misura sul clock**. Esempio di nota da completare con valori veri — “30A, ingresso lato ponte, piano …, da spigolo sinistro a spigolo destro … m, altezza lente … m”. Inquadra entrambi gli estremi. La nota resta come riferimento per il controllo successivo. Lo Studio non trasforma una frase in un vincolo metrico da solo.
+5. Fermati prima di aggiungere una **Nota / misura**. Esempio di nota da completare con valori veri — “30A, ingresso lato ponte, piano …, da spigolo sinistro a spigolo destro … m, altezza lente … m”. Inquadra entrambi gli estremi. La nota resta come riferimento per il controllo successivo. Lo Studio non trasforma una frase in un vincolo metrico da solo.
 6. Alla fine tieni l’ultima inquadratura immobile per altri 2–3 secondi. Ferma REC, attendi la finalizzazione, verifica che il file si apra e controlla al massimo ingrandimento fotogrammi presi **mentre cammini**. Guarda contorni di finestre, scritte e bordi delle scale. Se c’è mosso rifai subito la parte con più luce o più lentamente.
 7. Se hai il computer con te verifica questa prima sessione come indicato sotto. Altrimenti ricontrolla i contatori e conserva le cartelle complete.
+
+## Dare una scala al video anche al chiuso
+
+Misura con il metro due punti sul pavimento distanti alcuni metri. Inizia a filmare prima del primo punto. Tieni la lente sopra quel punto, fermati e tocca la nota. Salva il primo marker. Senza interrompere il video spostati fino al secondo, fermati con la lente alla stessa altezza e tocca di nuovo la nota. Inserisci lo spostamento in metri. Il tempo è quello del tocco iniziale. Riprendi ancora per qualche secondo. Lascia libero il campo se hai misurato un oggetto o la lunghezza di una curva.
+
+In **Fotogrammetria → Visualizza** puoi aprire il video ed esportare tutta la sessione ZIP. Il solo MP4 perde le misure e i sensori. Per lo Studio estrai ogni ZIP in una cartella separata sotto `unical-walk/data/captures`. Puoi anche usare ADB come indicato sotto.
 
 ## Come coprire lo stesso posto da più lati
 
@@ -40,7 +77,7 @@ Se puoi misurare due distanze, usane una per controllare la scala e tieni l’al
 
 Qui cambia proprio il gesto. Nel video mi sposto perché voglio vedere lo stesso oggetto da posizioni diverse. **Nella sfera voglio tenere la lente sopra lo stesso punto**.
 
-1. Scegli un bivio, un pianerottolo, una piazzetta o l’ingresso di un cubo. Allontanati quanto puoi da ringhiere, pareti e oggetti vicini. Annotati posizione e livello. Per geolocalizzare il JPEG abilita il GPS delle sfere nelle impostazioni prima di iniziare. Rimane nella copia esportata anche con la rimozione dei dati personali.
+1. Scegli un bivio, un pianerottolo, una piazzetta o l’ingresso di un cubo. Allontanati quanto puoi da ringhiere, pareti e oggetti vicini. Annotati posizione e livello. Il GPS è attivo per impostazione predefinita. Concedi la posizione precisa e attendi un fix. Le coordinate rimangono nella copia esportata anche con la rimozione dei dati personali. Puoi disattivarle dalle impostazioni.
 2. Tieni il telefono verticale. Scegli un riferimento a terra sotto la lente. Per girarti sposta i piedi attorno al telefono. Evita di disegnare un cerchio col braccio teso. Un monopiede aiuta se la lente rimane sull’asse anche quando inclini il dispositivo.
 3. Parti guardando una zona con dettagli e luce media. Centra il punto e resta fermo fino alla conferma. Segui prima l’orizzonte, poi gli anelli sopra e sotto. Inclina intorno alla lente. Se passa qualcuno aspetta fuori dal bersaglio.
 4. Per rifare l’ultimo scatto usa la freccia di annullamento. Per rifarne uno precedente, **prima di unire** punta nella direzione già coperta, tocca **Rifai qui**, ricentra e aspetta lo scatto. Se cambi idea, tocca **Tieni originale** prima che parta. Funziona anche a giro completo. Se hai già cambiato punto di ripresa conviene iniziare una nuova sfera.

@@ -16,25 +16,9 @@ import com.n30dyn4m1c.photosphere.util.Logging
 /**
  * How one sphere is captured, decided once per device.
  *
- * A photosphere's seams are exposure and colour seams: if every frame re-runs
- * the camera's auto-exposure and auto-white-balance on its own, three frames of
- * a room and one of a window come back in three different brightnesses and
- * colour temperatures, and no amount of blending can hide that. So the session
- * holds them all — AE lock pins the ISO and shutter speed the HAL converged on
- * when the preview started, AWB lock pins the colour temperature, and focus is
- * locked on the scene (by tap, or the first scene's centre) so nothing
- * re-focuses mid-sweep. The rule the locks follow: lock exposure and focus,
- * then sweep.
- *
- * The one rule the locks observe: they are applied only *after* the 3A has
- * converged on the scene the phone is pointed at. Locking from the stream's
- * first frame pins the exposure at the HAL's stream-start defaults — a short
- * exposure and low ISO chosen for a bright scene — which leaves a dark scene
- * permanently black: the viewfinder never brightens and every frame records a
- * black image. The session starts unlocked, waits for AE/AWB to converge (the
- * exposure ramps up over the first moments in low light), and locks to the
- * values they settled on. See
- * PhotoSphereCameraScreen's convergence callback.
+ * The preview starts with automatic metering. After convergence we
+ * hold white balance when supported. Exposure stays automatic until the
+ * user locks it. Changing compensation releases the exposure lock.
  *
  * The one thing that varies per device is *how* focus is fixed:
  *
@@ -235,7 +219,7 @@ private fun backCameraCharacteristics(context: Context, profile: SphereDevicePro
  *
  * This is deliberately applied to *both* the Preview and ImageCapture builders:
  * the preview is the session's repeating request and the stills must agree with
- * it. AE and AWB locks are *not* set here — see lockThreeA in
+ * it. AE and AWB locks are *not* set here — see finishMetering in
  * PhotoSphereCameraScreen for where they are set and why they are deferred.
  */
 internal fun applySphereCaptureOptions(
@@ -265,7 +249,7 @@ internal fun applySphereCaptureOptions(
  * Applies options meant for still capture.
  *
  * OIS is the lens steadying the shot. AE and AWB locks are deliberately not
- * set here: they are applied to the whole session once metering has converged.
+ * set here. The preview manages metering and manual exposure lock.
  */
 internal fun applyStillImageOptions(
     extender: Camera2Interop.Extender<*>,
@@ -274,8 +258,7 @@ internal fun applyStillImageOptions(
     // No AE/AWB lock here. CameraX applies ImageCapture's interop options to the
     // repeating request too, so a lock set on this builder froze the preview on
     // the stream-start exposure (a dark viewfinder until the brightness slider
-    // unlocked it). [lockThreeA] locks once metering settles, no frame is taken
-    // before that, and stills inherit the repeating request's lock.
+    // unlocked it). Stills inherit the preview settings.
     if (profile.opticalStabilizationSupported) {
         extender.setCaptureRequestOption(
             CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,

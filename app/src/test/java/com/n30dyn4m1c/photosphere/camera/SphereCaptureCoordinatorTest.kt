@@ -446,11 +446,12 @@ class SphereCaptureCoordinatorTest {
     @Test
     fun `extra views preserve every original and become guided targets only after completion`() = runTest {
         val coordinator = coordinator()
-        val extra = listOf(SphereTarget(45f, 0f), SphereTarget(-45f, 0f))
+        val extra = List(6) { SphereTarget(45f - it * 30f, 0f) }
         coordinator.feed(0f, 0L)
         assertFalse(coordinator.addSeamTargets(extra))
         buffered.addAll(plan.targets.indices)
         coordinator.feed(0f, 100L)
+        assertFalse(coordinator.addSeamTargets(extra + SphereTarget(160f, 0f)))
         assertTrue(coordinator.addSeamTargets(extra))
         val state = coordinator.guidance.value
         assertEquals(plan.size, state.activeIndex)

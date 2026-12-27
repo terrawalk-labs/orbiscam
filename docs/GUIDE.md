@@ -4,12 +4,13 @@ Per il campus segui [il giro di prova all’UniCal](UNICAL.md).
 
 Per controllare una registrazione dal computer vedi [prove sullo Xiaomi 11T Pro e comandi di verifica](../device-profiles/xiaomi-11t-pro/README.md).
 
-## Le 4 schermate dalla Home
+## Home
 
-1. **Scatta Foto 360°** — guida a pallini per ottenere un JPEG equirettangolare `2:1` con tag `GPano` XMP + GPS pronto per Google Maps *(tasto `←` in alto a sinistra per uscire in qualsiasi momento)*.
-2. **Visualizza Foto 360°** — apre foto sferiche salvate in OrbisCam o dalla galleria nel viewer interattivo, oppure unisce fotogrammi sparsi.
-3. **Registra Video + Sensori** — camera live + video con audio (`video.mp4`) + IMU sincronizzata (`accel.csv`, `gyro.csv`, `mag.csv`, `rotation.csv`) + GPS (`gps.csv`, `track.gpx`) + checklist sul campo + EIS off consigliato.
-4. **Calibrazione facoltativa** — rileva tutte le lenti fisiche (Ultrawide, Main, Tele, Macro, Dual-Cam), guida visiva a 12 pose con reticolo prospettico + animazione frustum e **calibrazione ChArUco OpenCV direttamente sul telefono**.
+1. **Foto 360° → Scatta** — guida a pallini per ottenere un JPEG equirettangolare `2:1` con tag `GPano` XMP + GPS pronto per Google Maps *(tasto `←` in alto a sinistra per uscire in qualsiasi momento)*.
+2. **Foto 360° → Visualizza** — apre foto sferiche salvate in OrbisCam o dalla galleria nel viewer interattivo, oppure unisce fotogrammi sparsi.
+3. **Fotogrammetria → Registra** — camera live + video con audio (`video.mp4`) + IMU sincronizzata (`accel.csv`, `gyro.csv`, `mag.csv`, `rotation.csv`) + GPS (`gps.csv`, `track.gpx`) + checklist sul campo + EIS off consigliato.
+4. **Fotogrammetria → Visualizza** mostra solo sessioni OrbisCam. Tocca una registrazione per riprodurla o esportare lo ZIP completo. Le nuove sessioni hanno `kind=orbiscam.photogrammetry` in `session_meta.json`. Le vecchie sono riconosciute dai dati della fotocamera e dai file dei sensori.
+5. **Calibrazione** — rileva tutte le lenti fisiche (Ultrawide, Main, Tele, Macro, Dual-Cam), guida visiva a 12 pose con reticolo prospettico + animazione frustum e **calibrazione ChArUco OpenCV direttamente sul telefono**.
 
 > Le **Impostazioni** restano essenziali: ogni opzione ha un pulsante **`(i)`** che spiega ON/OFF e un pulsante **`Ripristina predefiniti`**.
 
@@ -17,10 +18,14 @@ Per controllare una registrazione dal computer vedi [prove sullo Xiaomi 11T Pro 
 
 - **Ruota attorno alla lente.** Scegli un punto a terra e tieni la lente sopra quel punto anche quando inclini il telefono. Aspetta la conferma prima di spostarti. A distanza ravvicinata, pochi centimetri di spostamento possono interrompere una linea lungo una giunzione.
 - **Scatto automatico.** In modalità normale OrbisCam confronta due scatti per punto e, sui profili compatibili, può farne un terzo. Conserva lo scatto più nitido con il suo orientamento. Il profilo generico sui telefoni con almeno 5 GiB di RAM privilegia la principale e, quando la memoria disponibile lo consente, legge gli scatti fino a 2048 px sul lato lungo. La sfera può arrivare a 6144 × 3072. Con poca memoria il profilo generico limita l’uscita a 4096 × 2048.
-- **Controlla le giunzioni.** Alla fine di una sfera completa con le impostazioni standard puoi vedere fino a due anteprime dove le immagini non concordano. Seleziona le zone problematiche e tocca *Guidami*. Riporta la lente nella posizione iniziale e segui la freccia. Gli scatti aggiuntivi si sommano ai precedenti. Tocca di nuovo il comando di unione per includerli. Se il risultato ti basta, scegli *Tieni la foto* per evitare una seconda elaborazione. Le segnalazioni sono stime e possono anche dipendere da riflessi o oggetti in movimento.
+- **Controlla le giunzioni.** Durante gli scatti vengono preparati in memoria i punti caratteristici per l’allineamento standard. L’unione finale valuta tutte le sovrapposizioni insieme. Alla fine di una sfera completa con le impostazioni standard puoi vedere fino a quattro anteprime al primo controllo e tre al secondo dove le immagini non concordano. Seleziona le zone problematiche e tocca *Guidami*. Riporta la lente nella posizione iniziale e segui la freccia. Gli scatti aggiuntivi si sommano ai precedenti. Tocca di nuovo il comando di unione per includerli. Se il risultato ti basta, scegli *Tieni la foto* per evitare una seconda elaborazione. Le segnalazioni sono stime e possono anche dipendere da riflessi o oggetti in movimento.
 - **Torcia.** Se la lente dispone del flash, tocca la torcia sotto il pulsante audio prima del primo punto. Lasciala nello stesso stato per tutta la sequenza. La luce ravvicinata può creare riflessi e ombre mobili. L’app la spegne in pausa e durante l’unione.
-- **Galleria.** In *Visualizza Foto 360°* l’album OrbisCam mostra le immagini con proiezione equirettangolare GPano. *Apri foto 360° dalla galleria* estende la ricerca alle foto autorizzate. Da Android 11 usa i metadati indicizzati dal sistema per gli altri album. Per file privi di tag o non ancora indicizzati usa *Apri un altro file*.
+- **Galleria.** In *Foto 360° → Visualizza* l’album OrbisCam mostra le immagini con proiezione equirettangolare GPano. *Apri foto 360° dalla galleria* estende la ricerca alle foto autorizzate. Da Android 11 usa i metadati indicizzati dal sistema per gli altri album. Per file privi di tag o non ancora indicizzati usa *Apri un altro file*.
 - **Calibrazione.** Per la fotogrammetria scegli una lente dal pulsante fotocamera e completa le pose. Puoi cambiare lente e tornare alla precedente nella stessa schermata. Ogni profilo usa solo gli scatti validi di quella lente nella sessione corrente. Mantieni la tavola piana e ferma e cambia prospettiva tra le pose. La calibrazione 16:9 non viene applicata alle sfere 4:3.
+
+## Luce e audio
+
+Esposizione e ISO si adattano alla scena. Per ridurre le alte luci sposta il cursore EV a sinistra. Nelle sfere puoi bloccare la lettura con **AE auto** dopo aver inquadrato una zona di luminosità media. Il cursore sblocca la lettura. Nei video puoi bloccare esposizione e bianco al REC dalle opzioni. In questo caso regola EV prima di avviare. Torcia e compensazione dipendono dalla lente. Anche durante il REC puoi cambiare torcia e microfono. Per poter riattivare il microfono, concedi il permesso prima del REC. Con permesso già concesso la traccia può iniziare silenziata. Senza permesso occorre una nuova registrazione. Gli stati iniziali e i cambi sono in session_meta.json. L'altoparlante delle sfere gestisce i segnali di guida.
 
 ## Flusso sul campo
 
@@ -30,9 +35,9 @@ Per controllare una registrazione dal computer vedi [prove sullo Xiaomi 11T Pro 
 2. **Puoi saltare C0.** Per le riprese normali basta il profilo del telefono. Per stimare focale e distorsione con OpenCV usa la guida a 12 pose, con almeno 6 foto valide per lente. La richiesta è 16:9 e il formato effettivo dipende dal dispositivo. Con RMS ≥ 1,5 px il profilo precedente resta intatto. Per misure metriche verifica la calibrazione su fotogrammi della stessa modalità video, con zoom, fuoco, stabilizzazione e ritaglio coerenti.
 3. **Foto 360° per Google Maps:** resta fermo sul punto, ruota sul posto e **tieni fermo ~0.3 s dentro ogni pallino** (finestra `2°`) finché vibra / scatta in automatico.
 4. **Video fotogrammetrico + sensori:**
-   - Spunta la checklist sul campo (AprilTag fissati in piano, EIS OFF, audio ON).
-   - **Resta fermo 2 s all'inizio e 2 s alla fine** del clip.
-   - Cammina piano (**~1 m/s**), inquadra i marker e **dì a voce distanze/altezze** (es. *"tra ID 00 e ID 01 ci sono 4.2 metri"*).
+   - Apri **Percorso** e scegli **Interno**, **Esterno** o **Libero**. Consulta la [procedura di rilievo](UNICAL.md). Se usi fogli indica il lato nero in mm e, se disponibile, la distanza tra i centri di M00 e M01 in m.
+   - Rimani fermo due secondi a inizio e fine. Avanza lentamente e premi **Avanti** alla fine di ogni passaggio. Per i dettagli spostati lateralmente tenendo in vista anche il contesto.
+   - La voce è facoltativa. Usa **Nota / misura** per distinguere una lunghezza di controllo dallo spostamento della fotocamera.
 5. **Scarica sessioni e calibrazioni su PC** via ADB:
    ```bash
    ./scripts/pull_sessions.sh ../unical-walk/data/captures
@@ -73,4 +78,4 @@ adb shell am broadcast -a labs.terrawalk.orbiscam.CMD --es cmd open_calibration
 
 ## Posizione delle sfere
 
-Il GPS delle nuove foto 360° è facoltativo e disattivato all’installazione. Se abilitato, le coordinate e l’eventuale quota rimangono nella copia esportata anche con la rimozione dei dati personali. Il nord geografico è una stima dalla bussola corretta per la declinazione al centro iniziale della sfera. In assenza di un fix recente o di un orientamento affidabile i relativi campi vengono omessi. Controlla l’orientamento vicino a travi metalliche.
+Il GPS delle nuove foto 360° è attivo per impostazione predefinita e richiede il permesso di posizione precisa. Se abilitato, le coordinate e l’eventuale quota rimangono nella copia esportata anche con la rimozione dei dati personali. Il nord geografico è una stima dalla bussola corretta per la declinazione al centro iniziale della sfera. In assenza di un fix recente o di un orientamento affidabile i relativi campi vengono omessi. Controlla l’orientamento vicino a travi metalliche.

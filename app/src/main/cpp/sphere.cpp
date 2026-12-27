@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <mutex>
+#include <deque>
 #include <functional>
 #include <vector>
 
@@ -153,10 +155,14 @@ struct Features {
     vector<KeyPoint> keys;
     Mat descriptors;
     float scale;
-    void detect(const Camera& c) {
+    Mat thumbnail(const Camera& c) {
         scale = std::min(1.f, 800.f / std::max(c.image.cols, c.image.rows));
         Mat small;
         resize(c.gray, small, Size(), scale, scale, INTER_AREA);
+        return small;
+    }
+    void detect(const Camera& c, bool prepare = false);
+    void extract(const Mat& small) {
         SIFT::create(1000, 3, .018)->detectAndCompute(small, noArray(), keys, descriptors);
     }
     void select(const Camera& c, const Camera& neighbor, const Plane& plane, vector<P>& points,
@@ -175,6 +181,45 @@ struct Features {
     }
 };
 
+// ~1 MiB per entry including the exact thumbnail. Avoid path or index keys:
+// a retake may reuse both. No full-size image or JNI pointer survives a call.
+struct Prepared {
+    Mat thumb;
+    Features features;
+};
+static std::mutex preparedMutex;
+static std::deque<Prepared> prepared;
+static unsigned generation = 0;
+
+static void clearPrepared() {
+    std::lock_guard<std::mutex> lock(preparedMutex);
+    prepared.clear();
+    ++generation;
+}
+
+void Features::detect(const Camera& c, bool prepare) {
+    unsigned epoch;
+    Mat small = thumbnail(c);
+    {
+        std::lock_guard<std::mutex> lock(preparedMutex);
+        epoch = generation;
+        for (const auto& entry : prepared) {
+            if (entry.thumb.size() == small.size() && entry.features.scale == scale &&
+                norm(entry.thumb, small, NORM_INF) == 0) {
+                *this = entry.features;
+                return;
+            }
+        }
+    }
+    extract(small);
+    if (prepare) {
+        std::lock_guard<std::mutex> lock(preparedMutex);
+        if (epoch != generation) return;
+        if (prepared.size() >= 32) prepared.pop_front();
+        prepared.push_back({small, *this});
+    }
+}
+
 static void anchors(const vector<Camera>& cams, const vector<Features>& features, int i, int j,
                     vector<Track>& tracks) {
     auto& a = cams[i];
@@ -191,7 +236,7 @@ static void anchors(const vector<Camera>& cams, const vector<Features>& features
     for (auto& row : matches) {
         if (row.size() < 2 || row[0].distance > .76f * row[1].distance) continue;
         P p = pa[row[0].queryIdx], q = pb[row[0].trainIdx];
-        if (norm(p - q) > 116) continue;
+        if (norm(p - q) > 155) continue;
         bool duplicate = false;
         for (int k = 0; k < int(left.size()); k++)
             if (norm(p - left[k]) < 3 || norm(q - right[k]) < 3) {
@@ -211,7 +256,7 @@ static void anchors(const vector<Camera>& cams, const vector<Features>& features
             if (norm(u) < 105 && norm(u - v) < 3 + .12 * norm(u)) support++;
         }
         if (support >= 4)
-            tracks.push_back({Side(i, a, plane, p), Side(j, b, plane, q), p - q, 1.3f, 1});
+            tracks.push_back({Side(i, a, plane, p), Side(j, b, plane, q), p - q, 3.f, 1});
     }
 }
 
@@ -757,56 +802,50 @@ static void illuminate(vector<Camera>& cams, vector<Pixel>& grid) {
         for (auto& s : px.samples) s.color += cams[s.id].cell(s.src).get(cams[s.id].light);
 }
 
-// A seam crossing a long edge can get stuck when only one side may grow.
-// Reconsider both labels together on their overlap, holding other views fixed.
-static void swapCut(vector<Pixel>& grid, const vector<int>& visible, int a, int b, int w, int h,
-                    vector<int>& index) {
-    vector<int> nodes;
+// Let a single view replace several fragmented regions in one cut. A pair
+// swap cannot move a seam past a third view at a ring junction.
+static void expand(vector<Pixel>& grid, const vector<int>& visible, int a, int w, int h,
+                   vector<int>& index) {
+    detail::GCGraph<float> graph(visible.size(), visible.size() * 4 + 2);
+    for (int i : visible) index[i] = graph.addVtx();
+    bool connected = false;
     for (int i : visible) {
         const auto& p = grid[i];
-        if ((p.label == a || p.label == b) && p.find(b)) {
-            index[i] = int(nodes.size());
-            nodes.push_back(i);
-        }
-    }
-    if (nodes.empty()) return;
-    detail::GCGraph<float> graph(nodes.size(), 4 * nodes.size() + 2);
-    bool connected = false;
-    for (size_t u = 0; u < nodes.size(); u++) graph.addVtx();
-    for (int i : nodes) {
-        const auto& p = grid[i];
         int u = index[i];
-        float ca = p.find(a)->cost, cb = p.find(b)->cost;
-        for (int j :
-             {i - w, i + w, i % w == 0 ? i + w - 1 : i - 1, i % w == w - 1 ? i - w + 1 : i + 1}) {
+        float take = p.find(a)->cost, keep = p.find(p.label)->cost;
+        for (int j : {i - w, i + w, i % w ? i - 1 : i + w - 1, (i + 1) % w ? i + 1 : i - w + 1}) {
             if (j < 0 || j >= w * h || grid[j].label < 0) continue;
             int v = index[j];
             if (v >= 0 && v <= u) continue;
             const auto& q = grid[j];
-            auto cost = [&](int a, int b) {
-                if (a == b) return 0.f;
-                auto pa = p.find(a), pb = p.find(b), qa = q.find(a), qb = q.find(b);
-                if (!pa || !pb || !qa || !qb) return 605.f;
-                // Penalise inconsistent edge direction even on similar-coloured surfaces.
-                V d = pa->color - pb->color, e = qa->color - qb->color;
-                V gradient = d - e;
-                return 6.f + std::min(95.f, std::sqrt(d.dot(d))) + std::min(95.f, std::sqrt(e.dot(e))) +
-                       .55f * std::min(85.f, std::sqrt(gradient.dot(gradient)));
+            auto cost = [&](int x, int y) {
+                if (x == y) return 0.f;
+                auto px = p.find(x), py = p.find(y), qx = q.find(x), qy = q.find(y);
+                if (!px || !py || !qx || !qy) return 605.f;
+                V d = px->color - py->color, e = qx->color - qy->color;
+                return float(14 + .75 * (std::min(130., norm(d)) + std::min(130., norm(e))) +
+                             1.35 * std::min(100., norm(d - e)));
             };
+            float kk = cost(p.label, q.label), tk = cost(a, q.label);
             if (v < 0) {
-                ca += cost(a, q.label);
-                cb += cost(b, q.label);
+                keep += kk;
+                take += tk;
             } else {
-                float edge = cost(a, b);
+                // Binary energy (keep,keep)=kk, (take,take)=0. Truncated
+                // distances obey the triangle inequality, so edge >= 0.
+                float kt = cost(p.label, a);
+                float edge = std::max(0.f, (tk + kt - kk) * .5f);
+                keep += kt - edge;
+                graph.addTermWeights(v, tk - edge, 0);
                 graph.addEdges(u, v, edge, edge);
                 connected = true;
             }
         }
-        graph.addTermWeights(u, cb, ca);
+        graph.addTermWeights(u, keep, take);
     }
     if (connected) graph.maxFlow();
-    for (int i : nodes) {
-        if (connected) grid[i].label = graph.inSourceSegment(index[i]) ? a : b;
+    for (int i : visible) {
+        if (connected && graph.inSourceSegment(index[i])) grid[i].label = a;
         index[i] = -1;
     }
 }
@@ -878,7 +917,11 @@ static vector<P> weakSeams(const vector<Pixel>& grid, const Sphere& sphere,
             }
             V d = p.find(p.label)->color - b->color;
             V e = a->color - q.find(q.label)->color;
-            worst = std::max(worst, float(.5 * (norm(d) + norm(e))));
+            // A colour offset alone is often exposure drift. Prioritise
+            // discontinuities in edge strength across the two source views.
+            float mismatch = .5f * (norm(d) + norm(e));
+            float gradient = norm(d - e);
+            worst = std::max(worst, .55f * mismatch + .85f * std::min(110.f, gradient));
         }
         if (worst > 36)
             conflicts.push_back({sphere.ray(i % w, i / w),
@@ -886,8 +929,8 @@ static vector<P> weakSeams(const vector<Pixel>& grid, const Sphere& sphere,
     }
     // A fixed bank of spherical bins keeps the worst case linear in seam length.
     vector<P> result;
-    for (int pass = 0; pass < 2; pass++) {
-        float best = 8.f * w / 820;
+    for (int pass = 0; pass < 6; pass++) {
+        float best = 10.f * w / 820;
         V aim{};
         for (int lat = -80; lat <= 80; lat += 8) {
             float z = std::sin(lat * pi / 180), r = std::cos(lat * pi / 180);
@@ -917,7 +960,7 @@ static vector<P> weakSeams(const vector<Pixel>& grid, const Sphere& sphere,
         result.emplace_back(std::atan2(aim[0], aim[1]) * 180 / pi,
                             -std::asin(clamp(aim[2], -1, 1)) * 180 / pi);
         for (auto& c : conflicts)
-            if (aim.dot(c.ray) > .83f) c.weight = 0;
+            if (aim.dot(c.ray) > .91f) c.weight = 0;
     }
     return result;
 }
@@ -999,13 +1042,12 @@ static Cut seams(vector<Camera>& cams, const Sphere& sphere, const Progress& pro
     penalizeNadirOcclusions(grid, w, h);
     vector<int> index(w * h, -1);
 
-    for (int j = 0; j < int(cams.size()); j++) {
-        vector<bool> seen(cams.size());
-        for (int i : visible[j])
-            for (const auto& sample : grid[i].samples) seen[sample.id] = true;
-        for (int b = j + 1; b < int(cams.size()); b++)
-            if (seen[b]) swapCut(grid, visible[j], j, b, w, h, index);
-        progress(1, j + 1);
+    for (int pass = 0; pass < 3; pass++) {
+        for (int j = 0; j < int(cams.size()); j++) {
+            int id = pass % 2 ? int(cams.size()) - 1 - j : j;
+            expand(grid, visible[id], id, w, h, index);
+            progress(1, (pass * int(cams.size()) + j + 1) / 3);
+        }
     }
     for (int i = 0; i < w * h; i++) index[i] = grid[i].label;
     repairs = weakSeams(grid, sphere, cams);
@@ -1140,16 +1182,20 @@ static float estimatePivot(const vector<Camera>& cams, const vector<Track>& trac
     return clamp(total / votes.size(), 0, .145f);
 }
 
+static void prepareGray(Camera& c) {
+    cvtColor(c.image, c.gray, COLOR_RGB2GRAY);
+    // Low-pass before tangent-plane decimation to avoid matching aliases.
+    if (c.fx > focal * 2)
+        GaussianBlur(c.gray, c.gray, Size(5, 5), std::min(1.6f, .32f * c.fx / focal));
+}
+
 static Stats stitch(vector<Camera>& cams, Mat& out, float center, const Progress& progress) {
     Stats stats;
     vector<Track> tracks;
     for (auto& c : cams) {
         CV_Assert(checkRange(Mat(c.worldToCamera)) && c.fx > 0 && c.fy > 0 &&
                   std::abs(c.axis().dot(c.axis()) - 1) < .01f);
-        cvtColor(c.image, c.gray, COLOR_RGB2GRAY);
-        // Low-pass before tangent-plane decimation to avoid matching aliases.
-        if (c.fx > focal * 2)
-            GaussianBlur(c.gray, c.gray, Size(5, 5), std::min(1.6f, .32f * c.fx / focal));
+        prepareGray(c);
     }
     // Estimate parallax on the level ring first. Insufficient votes retain
     // the configured pivot. The sky and ground are poor distance anchors.
@@ -1191,20 +1237,20 @@ static Stats stitch(vector<Camera>& cams, Mat& out, float center, const Progress
     vector<Features> features(cams.size());
     // Overlap expensive feature pyramids with independent patch searches.
     // Two pyramids at most can be resident, even on many-core devices.
-    vector<int> downward;
+    vector<int> featureViews;
     for (int i = 0; i < int(cams.size()); i++)
-        if (cams[i].axis()[2] < -.35) downward.push_back(i);
+        if (cams[i].axis()[2] < .25) featureViews.push_back(i);
     stats.pairs = int(candidates.size());
     const int batch = std::clamp(getNumThreads(), 2, 8) * 2;
     vector<vector<Track>> patches(stats.pairs), scaleMatches(stats.pairs);
     int detected = 0;
-    for (int start = 0; start < stats.pairs || detected < int(downward.size());) {
+    for (int start = 0; start < stats.pairs || detected < int(featureViews.size());) {
         int size = std::min(batch, stats.pairs - start);
-        int count = std::min(2, int(downward.size()) - detected);
+        int count = std::min(2, int(featureViews.size()) - detected);
         parallel_for_(Range(0, size + count), [&](const Range& range) {
             for (int k = range.start; k < range.end; k++) {
                 if (k < count) {
-                    int i = downward[detected + k];
+                    int i = featureViews[detected + k];
                     features[i].detect(cams[i]);
                 } else {
                     int edge = start + k - count;
@@ -1320,6 +1366,25 @@ void fail(JNIEnv* env, const char* message) {
 }
 }  // namespace
 
+extern "C" JNIEXPORT void JNICALL Java_com_n30dyn4m1c_photosphere_stitching_NativeSphere_prepare(
+    JNIEnv* env, jobject, jlong address, jfloat hfov) {
+    try {
+        Camera c{};
+        c.image = *reinterpret_cast<Mat*>(address);
+        c.fx = c.image.cols / (2 * std::tan(hfov * CV_PI / 360));
+        prepareGray(c);
+        Features features;
+        features.detect(c, true);
+    } catch (const std::exception& e) {
+        fail(env, e.what());
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_n30dyn4m1c_photosphere_stitching_NativeSphere_clearPrepared(
+    JNIEnv*, jobject) {
+    clearPrepared();
+}
+
 extern "C" JNIEXPORT jfloat JNICALL Java_com_n30dyn4m1c_photosphere_stitching_NativeSphere_render(
     JNIEnv* env, jobject, jlongArray addresses, jdoubleArray geometry, jlong output, jfloat center,
     jfloat pivot, jobject callback, jfloatArray repairs) {
@@ -1350,7 +1415,7 @@ extern "C" JNIEXPORT jfloat JNICALL Java_com_n30dyn4m1c_photosphere_stitching_Na
             env->CallVoidMethod(callback, report, stage, done);
             if (env->ExceptionCheck()) throw Cancelled{};
         });
-        CV_Assert(env->GetArrayLength(repairs) == 4);
+        CV_Assert(env->GetArrayLength(repairs) == 12);
         for (size_t i = 0; i < s.repairs.size(); i++) {
             jfloat angles[] = {s.repairs[i].x, s.repairs[i].y};
             env->SetFloatArrayRegion(repairs, 2 * i, 2, angles);

@@ -144,7 +144,7 @@ class SphereCaptureCoordinator(
         val current = _guidance.value
         val plan = current.plan ?: return@withLock false
         if (!current.isComplete || isCapturing || current.retakeIndex != null ||
-            extra.size !in 1..2 || plan.size + extra.size > 96 ||
+            extra.size !in 1..6 || plan.size + extra.size > 96 ||
             extra.any { !it.yawDegrees.isFinite() || it.pitchDegrees !in -90f..90f }
         ) return@withLock false
         epoch++

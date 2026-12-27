@@ -20,6 +20,9 @@ internal object NativeSphere {
         fun update(stage: Int, done: Int) = report(stage, done)
     }
 
+    external fun prepare(image: Long, hfov: Float)
+    external fun clearPrepared()
+
     external fun compare(
         previous: Long, current: Long, poses: FloatArray, hfov: Float, vfov: Float,
     ): FloatArray?

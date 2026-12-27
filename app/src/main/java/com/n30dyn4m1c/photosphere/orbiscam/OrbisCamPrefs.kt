@@ -26,7 +26,7 @@ object OrbisCamPrefs {
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun sphereGps(context: Context) = prefs(context).getBoolean("sphere_gps", false)
+    fun sphereGps(context: Context) = prefs(context).getBoolean("sphere_gps", true)
 
     fun setSphereGps(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean("sphere_gps", enabled).apply()
@@ -84,7 +84,7 @@ object OrbisCamPrefs {
 
     fun resetAllDefaults(context: Context) {
         prefs(context).edit()
-            .putBoolean("sphere_gps", false)
+            .putBoolean("sphere_gps", true)
             .putBoolean(KEY_STRIP_EXIF, DEFAULT_STRIP_EXIF)
             .putBoolean(KEY_DISABLE_EIS, DEFAULT_DISABLE_EIS)
             .putBoolean(KEY_RECORD_AUDIO, DEFAULT_RECORD_AUDIO)

@@ -27,7 +27,8 @@ class ReplaySphereTest {
                 stamp.getValue("roll").toFloat(), stamp["matrix"]?.split(',')?.map { it.toDouble() }?.toDoubleArray()),
                 stamp.getValue("index").toInt())
         }
-        check(frames.size == config.getInt("targetCount"))
+        // A saved archive may include extra views from seam review.
+        check(frames.size in config.getInt("targetCount")..96)
         if (args.getString("archive") == "true") {
             com.n30dyn4m1c.photosphere.storage.SphereArchive.write(
                 File(context.filesDir, "replay.zip").outputStream(), frames.map { it.file },

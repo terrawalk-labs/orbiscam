@@ -9,6 +9,7 @@ import com.n30dyn4m1c.photosphere.camera.seamPreview
 import kotlinx.coroutines.runBlocking
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -31,8 +32,18 @@ class MainActivityUiTest {
         GrantPermissionRule.grant(Manifest.permission.CAMERA)
 
     @Test
+    fun videoLibraryIsSeparateFromPhotos() {
+        composeRule.onNodeWithText("Scatta").assertIsDisplayed()
+        composeRule.onNodeWithText("Registra").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Visualizza")[1].performClick()
+        composeRule.onNodeWithText("Fotogrammetria").assertIsDisplayed()
+        composeRule.onNodeWithText("Indietro", substring = true).performClick()
+        composeRule.onNodeWithText("Foto 360°").assertIsDisplayed()
+    }
+
+    @Test
     fun calibrationGuideAdvancesAndReturns() {
-        composeRule.onNodeWithText("Calibrazione facoltativa").performClick()
+        composeRule.onNodeWithText("Calibrazione").performClick()
         composeRule.onNodeWithText("1/12", substring = true).assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Successiva").performClick()
         composeRule.onNodeWithText("2/12", substring = true).assertIsDisplayed()

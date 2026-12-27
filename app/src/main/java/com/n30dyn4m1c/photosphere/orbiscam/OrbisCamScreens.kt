@@ -74,6 +74,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.outlined.Animation
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.MicOff
+import androidx.compose.material.icons.outlined.FlashlightOn
+import androidx.compose.material.icons.outlined.FlashlightOff
+import androidx.compose.material3.Slider
+import kotlin.math.roundToInt
 import androidx.compose.material.icons.outlined.Camera
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Checklist
@@ -390,9 +396,9 @@ private fun cameraSelectorForLens(lens: CameraLensInfo?): CameraSelector {
 
 private val FIELD_CHECKLIST = listOf(
     "Lente e zoom scelti · C0 facoltativo",
-    "FOGLI M00–M07 fissati in piano e misurati",
-    "Gimbal livellato · 2 s fermo a inizio e fine",
-    "Inquadra i fogli M e dì a voce le distanze",
+    "Riferimento fisso visibile da più posizioni",
+    "2 s fermo a inizio e fine",
+    "Se uso fogli, sono rigidi e misurati",
 )
 
 @SuppressLint("MissingPermission", "UnsafeOptInUsageError")
@@ -410,13 +416,29 @@ fun PhotogrammetryScreen(
     val recorder = remember { PhotogrammetrySessionRecorder(context) }
 
     var stats by remember { mutableStateOf(RecorderStats()) }
-    var lensIdx by remember { mutableIntStateOf(0) }
+    var lensIdx by remember(backLenses) {
+        mutableIntStateOf(backLenses.indexOfFirst { it.role == LensRole.MAIN_WIDE && it.parentLogicalId == null }.coerceAtLeast(0))
+    }
     val selectedLens = backLenses.getOrNull(lensIdx % backLenses.size.coerceAtLeast(1))
     var disableEis by remember { mutableStateOf(OrbisCamPrefs.isDisableEis(context)) }
     var lockExposure by remember { mutableStateOf(false) }
     var infinityFocus by remember { mutableStateOf(false) }
     var recordAudio by remember { mutableStateOf(OrbisCamPrefs.isRecordAudio(context)) }
     var sessionLabel by remember { mutableStateOf("unical_pilot") }
+    var route by remember { mutableStateOf(SurveyGuide.INDOOR) }
+    var tagSide by remember { mutableStateOf("") }
+    var tagPair by remember { mutableStateOf("") }
+    var objectLength by remember { mutableStateOf("") }
+    fun positive(raw: String) = raw.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
+    val sideMm = positive(tagSide)
+    val pairM = positive(tagPair)
+    val validTags = (tagSide.isBlank() || (sideMm != null && sideMm < 10000)) &&
+        (tagPair.isBlank() || (sideMm != null && pairM != null && pairM > sideMm/1000 && pairM < 10000))
+    var markerTime by remember { mutableStateOf(0L) }
+    var baseline by remember { mutableStateOf("") }
+    var camera by remember(selectedLens?.id, disableEis, infinityFocus) { mutableStateOf<androidx.camera.core.Camera?>(null) }
+    var torch by remember(camera) { mutableStateOf(false) }
+    var ev by remember(camera) { mutableIntStateOf(camera?.cameraInfo?.exposureState?.exposureCompensationIndex ?: 0) }
     var markerNote by remember { mutableStateOf("") }
 
     var showChecklistDialog by remember { mutableStateOf(false) }
@@ -427,6 +449,7 @@ fun PhotogrammetryScreen(
     var controls by remember { mutableStateOf<Camera2CameraControl?>(null) }
     var boundId by remember { mutableStateOf("") }
     var videoCapture by remember(selectedLens?.id, disableEis, infinityFocus) { mutableStateOf<VideoCapture<Recorder>?>(null) }
+    var audioTrack by remember { mutableStateOf(false) }
     var activeRecording by remember { mutableStateOf<Recording?>(null) }
 
     val previewView = remember {
@@ -438,6 +461,10 @@ fun PhotogrammetryScreen(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         permissionsRequested = true
+        if (it[Manifest.permission.RECORD_AUDIO] == false) {
+            recordAudio = false
+            OrbisCamPrefs.setRecordAudio(context, false)
+        }
         Toast.makeText(context, "Premi REC per registrare con i permessi concessi", Toast.LENGTH_SHORT).show()
     }
 
@@ -499,6 +526,7 @@ fun PhotogrammetryScreen(
                 }
                 controls = Camera2CameraControl.from(cam.cameraControl)
                 boundId = Camera2CameraInfo.from(cam.cameraInfo).cameraId
+                camera = cam
                 videoCapture = vc
             }.onFailure {
                 Toast.makeText(context, "Camera video: ${it.message}", Toast.LENGTH_SHORT).show()
@@ -630,6 +658,71 @@ fun PhotogrammetryScreen(
             }
         }
 
+        DisposableEffect(camera, lifecycleOwner) {
+            val info = camera?.cameraInfo
+            val observer = androidx.lifecycle.Observer<Int> {
+                val on = it == androidx.camera.core.TorchState.ON
+                if (torch != on) recorder.control("torch", on)
+                torch = on
+            }
+            info?.torchState?.observe(lifecycleOwner, observer)
+            onDispose { info?.torchState?.removeObserver(observer) }
+        }
+        camera?.let { cam ->
+            val exposure = cam.cameraInfo.exposureState
+            val range = exposure.exposureCompensationRange
+            Row(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 72.dp)
+                .padding(horizontal = 12.dp).fillMaxWidth().background(GlassSurface, PillShape)
+                .padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(enabled = cam.cameraInfo.hasFlashUnit(), onClick = {
+                    val enable = !torch
+                    val future = cam.cameraControl.enableTorch(enable)
+                    future.addListener({
+                        runCatching { future.get() }
+                            .onFailure { Toast.makeText(context, "Torcia non disponibile", Toast.LENGTH_SHORT).show() }
+                    }, ContextCompat.getMainExecutor(context))
+                }) {
+                    Icon(if (torch) Icons.Outlined.FlashlightOn else Icons.Outlined.FlashlightOff, "Torcia", tint = GlassContent)
+                }
+                IconButton(onClick = {
+                    val enable = !recordAudio
+                    val recording = activeRecording
+                    if (recording != null && !audioTrack) {
+                        Toast.makeText(context, "Per attivare il microfono, autorizzalo prima della prossima registrazione.", Toast.LENGTH_LONG).show()
+                    } else if (recording != null && runCatching { recording.mute(!enable) }.isFailure) {
+                        Toast.makeText(context, "Microfono non disponibile", Toast.LENGTH_SHORT).show()
+                    } else {
+                        recordAudio = enable
+                        recorder.control("microphone", enable)
+                        permissionsRequested = false
+                        OrbisCamPrefs.setRecordAudio(context, enable)
+                    }
+                }) {
+                    Icon(if (recordAudio) Icons.Outlined.Mic else Icons.Outlined.MicOff,
+                        if (recordAudio) "Disattiva microfono" else "Attiva microfono", tint = GlassContent)
+                }
+                if (exposure.isExposureCompensationSupported && range.upper > range.lower) {
+                    Slider(value = ev.toFloat(), onValueChange = { value ->
+                        val index = value.roundToInt()
+                        if (index != ev) {
+                            ev = index
+                            val future = cam.cameraControl.setExposureCompensationIndex(index)
+                            future.addListener({
+                                if (index == ev) runCatching { future.get() }.onFailure {
+                                    ev = exposure.exposureCompensationIndex
+                                    Toast.makeText(context, "Compensazione non disponibile", Toast.LENGTH_SHORT).show()
+                                }
+                            }, ContextCompat.getMainExecutor(context))
+                        }
+                    }, modifier = Modifier.weight(1f), enabled = !stats.isRecording || !lockExposure,
+                        steps = range.upper - range.lower - 1, valueRange = range.lower.toFloat()..range.upper.toFloat())
+                    Text("EV %+.2f".format(ev * exposure.exposureCompensationStep.toFloat()),
+                        color = GlassContent, style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 6.dp))
+                }
+            }
+        }
+
         // BOTTOM GLASS BAR
         Column(
             modifier = Modifier
@@ -640,17 +733,29 @@ fun PhotogrammetryScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (stats.isRecording) {
-                Text(
-                    text = "A:${stats.accelSamples}  G:${stats.gyroSamples}  GPS:${stats.gpsSamples}  Note:${stats.markersCount}",
-                    color = GlassContent,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier
-                        .clip(PillShape)
-                        .background(GlassSurface)
-                        .padding(horizontal = 12.dp, vertical = 5.dp),
-                )
+            if (!stats.isRecording) {
+                TextButton(onClick = { showChecklistDialog = true },
+                    modifier = Modifier.background(GlassSurface, PillShape)) {
+                    val label = if (sideMm == null) "Misure" else "Tag $tagSide mm"
+                    Text("Percorso · ${route.title}   ›   $label", color = GlassContent)
+                }
+            } else {
+                Column(Modifier.fillMaxWidth().background(GlassSurface, MaterialTheme.shapes.medium)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    Text("A ${stats.accelSamples} · G ${stats.gyroSamples} · GPS ${stats.gpsSamples} · Note ${stats.markersCount}",
+                        color = GlassContent, style = MaterialTheme.typography.labelSmall)
+                    stats.motionWarning?.let { Text(it, color = Color(0xFFFFCB65), style = MaterialTheme.typography.labelLarge) }
+                    val prompt = route.prompts.getOrNull(stats.step)
+                    if (prompt != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${stats.step+1}/${route.prompts.size} · $prompt", modifier = Modifier.weight(1f),
+                                color = GlassContent, style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { recorder.completePass() }) {
+                                Text(if (stats.step == route.prompts.lastIndex) "Fatto" else "Avanti", color = GlassContent)
+                            }
+                        }
+                    } else if (route != SurveyGuide.FREE) Text("Passaggi confermati · ferma il video quando vuoi", color = GlassContent)
+                }
             }
 
             Row(
@@ -660,7 +765,13 @@ fun PhotogrammetryScreen(
             ) {
                 // Quick measurement note
                 IconButton(
-                    onClick = { showNoteDialog = true },
+                    onClick = {
+                        markerTime = android.os.SystemClock.elapsedRealtimeNanos()
+                        baseline = ""
+                        markerNote = ""
+                        objectLength = ""
+                        showNoteDialog = true
+                    },
                     enabled = stats.isRecording,
                     modifier = Modifier
                         .size(52.dp)
@@ -683,6 +794,7 @@ fun PhotogrammetryScreen(
                         .border(4.dp, Color.White, CircleShape)
                         .clickable {
                             if (!stats.isRecording) {
+                                if (!validTags) { showChecklistDialog = true; return@clickable }
                                 val vc = videoCapture ?: return@clickable
                                 val missing = buildList {
                                     if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
@@ -693,12 +805,16 @@ fun PhotogrammetryScreen(
                                         add(Manifest.permission.RECORD_AUDIO)
                                     }
                                 }
-                                if (missing.isNotEmpty() && !permissionsRequested) {
+                                if (missing.isNotEmpty() && (!permissionsRequested || Manifest.permission.RECORD_AUDIO in missing)) {
                                     permLauncher.launch(missing.toTypedArray())
                                     return@clickable
                                 }
                                 runCatching {
+                                    audioTrack = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                                     val dir = recorder.startSession(
+                                        audioTrack = audioTrack,
+                                        microphone = recordAudio && audioTrack,
+                                        torch = torch,
                                         cameraId = boundId,
                                         infinityRequested = infinityFocus && (selectedLens?.minFocusDistanceD ?: 0f) > 0f,
                                         lockRequested = lockExposure,
@@ -707,12 +823,14 @@ fun PhotogrammetryScreen(
                                         eisDisabledRequested = disableEis,
                                         dualCamRequested = false,
                                         label = sessionLabel,
+                                        route = route,
+                                        tagSideMm = sideMm,
+                                        tagPairM = pairM,
                                     )
                                     setExposureLocked(true)
                                     val opts = FileOutputOptions.Builder(File(dir, "video.mp4")).build()
-                                    val audioOk = recordAudio && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                                     var pending = vc.output.prepareRecording(context, opts)
-                                    if (audioOk) pending = pending.withAudioEnabled()
+                                    if (audioTrack) pending = pending.withAudioEnabled(!recordAudio)
                                     activeRecording = pending.start(ContextCompat.getMainExecutor(context)) { ev ->
                                         if (ev is VideoRecordEvent.Start) recorder.videoStarted(dir)
                                         if (ev is VideoRecordEvent.Finalize) {
@@ -787,9 +905,21 @@ fun PhotogrammetryScreen(
         AlertDialog(
             onDismissRequest = { showChecklistDialog = false },
             icon = { Icon(Icons.Outlined.CheckCircle, contentDescription = null) },
-            title = { Text("Checklist sul campo") },
+            title = { Text("Percorso e misure") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SurveyGuide.entries.forEach { option ->
+                            FilterChip(selected = option == route, onClick = { route = option }, label = { Text(option.title) })
+                        }
+                    }
+                    Text("Conferma i passaggi a mano. Puoi terminare prima. I fogli sono facoltativi.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(tagSide, { tagSide = it }, singleLine = true,
+                        label = { Text("Lato nero AprilTag (mm)") }, placeholder = { Text("Es. 160") })
+                    OutlinedTextField(tagPair, { tagPair = it }, singleLine = true,
+                        label = { Text("Centri M00–M01 (m)") })
+                    if (!validTags) Text("Verifica il lato in mm e la distanza tra i centri in metri.", color = MaterialTheme.colorScheme.error)
+                    Text("Usa solo tag fissi M00–M07 di uguale lato. Se non li usi lascia vuoto. Avvicinati e riprendili di lato da più punti.", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
                         value = sessionLabel,
                         onValueChange = { sessionLabel = it },
@@ -806,7 +936,7 @@ fun PhotogrammetryScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showChecklistDialog = false }) { Text("OK") }
+                TextButton(enabled = validTags, onClick = { showChecklistDialog = false }) { Text("OK") }
             },
         )
     }
@@ -872,22 +1002,30 @@ fun PhotogrammetryScreen(
         )
     }
 
-    if (showNoteDialog) {
+    if (showNoteDialog && stats.isRecording) {
+        val meters = baseline.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
         AlertDialog(
             onDismissRequest = { showNoteDialog = false },
-            title = { Text("Nota / misura sul clock") },
+            title = { Text("Nota / misura") },
             text = {
-                OutlinedTextField(
-                    value = markerNote,
-                    onValueChange = { markerNote = it },
-                    label = { Text("Es. Tra ID 00 e ID 01: 4.20 m") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    OutlinedTextField(value = objectLength, onValueChange = { objectLength = it },
+                        label = { Text("Lunghezza oggetto (m)") }, singleLine = true)
+                    if (objectLength.isNotBlank()) Text("Descrivi gli estremi nella nota. È una misura di controllo, separata dal movimento della lente.")
+                    OutlinedTextField(value = markerNote, onValueChange = { markerNote = it },
+                        label = { Text("Nota o riferimento visibile") }, singleLine = true)
+                    if (stats.markersCount > 0) {
+                        OutlinedTextField(value = baseline, onValueChange = { baseline = it },
+                            label = { Text("Spostamento in metri") }, singleLine = true,
+                            isError = baseline.isNotBlank() && meters == null)
+                        Text("Facoltativo. Distanza in linea retta tra la lente al marker precedente e la lente qui. Usa una misura reale.")
+                    } else Text("Per dare una scala al video, salva qui il primo punto. Al prossimo indica la distanza misurata tra le due posizioni della lente.")
+                }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    recorder.addMarker(markerNote)
+                TextButton(enabled = (baseline.isBlank() || meters != null) &&
+                    (objectLength.isBlank() || (positive(objectLength) != null && markerNote.isNotBlank())), onClick = {
+                    recorder.addMarker(markerNote, markerTime, meters, positive(objectLength))
                     markerNote = ""
                     showNoteDialog = false
                     Toast.makeText(context, "Marker salvato", Toast.LENGTH_SHORT).show()

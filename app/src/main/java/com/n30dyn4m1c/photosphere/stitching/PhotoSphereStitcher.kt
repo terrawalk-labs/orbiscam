@@ -590,7 +590,7 @@ object PhotoSphereStitcher {
             ) {
                 val job = currentCoroutineContext()
                 try {
-                    val repairs = FloatArray(4) { Float.NaN }
+                    val repairs = FloatArray(12) { Float.NaN }
                     val rendered = NativeSphere.stitch(
                         decoded, canvasWidth, centerLongitudeDegrees, pivot.ratio.toFloat(),
                         NativeSphere.Progress { stage, done ->
@@ -1065,6 +1065,20 @@ object PhotoSphereStitcher {
         val image: Mat,
         val hasExifOrientation: Boolean,
     )
+
+    internal fun prepareFeatures(file: File, maxDimension: Int, hfov: Float) {
+        if (!ensureOpenCv() || !NativeSphere.available) return
+        val image = readFrame(file, maxDimension).image
+        try {
+            NativeSphere.prepare(image.nativeObjAddr, hfov)
+        } finally {
+            image.release()
+        }
+    }
+
+    internal fun clearFeatures() {
+        if (NativeSphere.available) NativeSphere.clearPrepared()
+    }
 
     /**
      * Decodes one frame into the 8-bit 3-channel matrix the renderer samples.

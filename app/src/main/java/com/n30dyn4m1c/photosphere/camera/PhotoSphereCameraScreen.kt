@@ -160,6 +160,7 @@ import com.n30dyn4m1c.photosphere.stitching.StitchStatus
 import com.n30dyn4m1c.photosphere.stitching.StitchStyle
 import com.n30dyn4m1c.photosphere.stitching.stitchDiagnostics
 import com.n30dyn4m1c.photosphere.stitching.toSphereFrame
+import com.n30dyn4m1c.photosphere.storage.BufferedFrame
 import com.n30dyn4m1c.photosphere.storage.ImageBufferManager
 import com.n30dyn4m1c.photosphere.storage.MediaExporter
 import com.n30dyn4m1c.photosphere.storage.SessionSupersededException
@@ -185,6 +186,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.n30dyn4m1c.photosphere.orbiscam.OrbisCamPrefs
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
@@ -202,20 +206,8 @@ private const val TAG = Logging.TAG
  */
 private const val HINT_HOLD_RELEASE_MILLIS = 400L
 
-/**
- * How long to wait for the 3A to report a converged exposure before locking
- * AE/AWB anyway.
- *
- * The convergence callback locks the moment the HAL reports
- * `CONTROL_AE_STATE_CONVERGED`, which is when the exposure has actually
- * settled on the scene — the right moment on a bright day (a few frames) and
- * on a dark night (after the exposure ramps up). Some HALs never report
- * CONVERGED for a scene, so the lock falls back to this timeout: by then the
- * repeating request has long since settled, and a settled-but-unreported
- * exposure is still far better than the stream-start default a black viewfinder
- * would have frozen.
- */
-private const val THREE_A_LOCK_TIMEOUT_MS = 6_000L
+/** Allow the shutter on devices that never report AE convergence. */
+private const val METERING_TIMEOUT_MS = 6_000L
 
 /**
  * How much taller a ring capture's canvas band is than the lens's vertical
@@ -287,8 +279,16 @@ fun PhotoSphereCameraScreen(
     }
 
     val geotag = remember(context) { SphereGeotag(context) }
-    DisposableEffect(geotag) {
+    val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         geotag.start(context)
+    }
+    LaunchedEffect(geotag) {
+        if (OrbisCamPrefs.sphereGps(context) &&
+            context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) locationPermission.launch(arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION, android.Manifest.permission.ACCESS_FINE_LOCATION))
+        else geotag.start(context)
+    }
+    DisposableEffect(geotag) {
         onDispose { geotag.stop() }
     }
     val tracker = rememberOrientationTracker()
@@ -342,17 +342,8 @@ fun PhotoSphereCameraScreen(
     val optics = rememberSphereOptics(boundCameraId, streamAspectRatio)
     val fieldOfView = optics.fieldOfView
 
-    // True once the session's AE/AWB lock has been applied (either by the
-    // convergence callback or the timeout fallback). The capture loop waits for
-    // it before the first trigger: a still fired mid-convergence would be
-    // pinned to the exposure reached so far. Written from the camera thread and
-    // the main thread; Compose snapshot state is safe to write from either.
-    var isThreeALocked by remember { mutableStateOf(false) }
-    // Set on the first successful lock and cleared only by a rebind: the
-    // shutter gate needs "the exposure converged at least once", not "it is
-    // locked right now", because the user may unlock later for a manual
-    // brightness adjustment without killing capture.
-    var hasLockedOnce by remember { mutableStateOf(false) }
+    var isAeLocked by remember { mutableStateOf(false) }
+    var meteringReady by remember { mutableStateOf(false) }
     // Live brightness: the HAL's exposure-compensation range (null while
     // unbound, 0..0 when unsupported) and the index currently requested.
     var exposureRange by remember { mutableStateOf<IntRange?>(null) }
@@ -373,6 +364,7 @@ fun PhotoSphereCameraScreen(
     // needs no saving: the coordinator moves off any target the buffer already
     // holds a frame for (see TargetSelection).
     var seamReview by remember { mutableStateOf<SeamReview?>(null) }
+    var repairRounds by rememberSaveable { mutableIntStateOf(0) }
     var extraAngles by rememberSaveable { mutableStateOf(floatArrayOf()) }
     var planStartYawDegrees by rememberSaveable { mutableFloatStateOf(Float.NaN) }
 
@@ -518,7 +510,7 @@ fun PhotoSphereCameraScreen(
                     .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, locked)
                     .build()
             )
-        }.onSuccess { isThreeALocked = locked }
+        }.onSuccess { isAeLocked = locked }
             .onFailure { error -> Logging.w("Could not change AE lock", error) }
     }
 
@@ -533,15 +525,19 @@ fun PhotoSphereCameraScreen(
     fun applyExposure(index: Int, force: Boolean = false) {
         val camera = boundCamera ?: return
         val clamped = exposureRange?.let { index.coerceIn(it.first, it.last) } ?: index
-        if (!force && clamped == exposureIndex && !isThreeALocked) return
+        if (!force && clamped == exposureIndex && !isAeLocked) return
         exposureIndex = clamped
-        if (isThreeALocked) setAeLocked(false)
+        if (isAeLocked) setAeLocked(false)
         runCatching {
-            camera.cameraControl.setExposureCompensationIndex(clamped)
-                .addListener(
-                    { Logging.i("Exposure compensation -> $clamped") },
-                    ContextCompat.getMainExecutor(context),
-                )
+            val future = camera.cameraControl.setExposureCompensationIndex(clamped)
+            future.addListener({
+                if (camera === boundCamera && exposureIndex == clamped) {
+                    runCatching { future.get() }.onFailure {
+                        exposureIndex = camera.cameraInfo.exposureState.exposureCompensationIndex
+                        scope.launch { snackbarHostState.showSnackbar("Compensazione non disponibile") }
+                    }
+                }
+            }, ContextCompat.getMainExecutor(context))
         }.onFailure { error ->
             Logging.w("Could not set exposure compensation", error)
             scope.launch {
@@ -557,6 +553,25 @@ fun PhotoSphereCameraScreen(
     // a background dispatcher.
     val stitchProgress = remember { MutableStateFlow(StitchProgress.Preparing) }
     var stitchJob by remember { mutableStateOf<Job?>(null) }
+    // Process only committed stills on one worker. Content matching
+    // invalidates replaced frames, including a retake at the same path.
+    val warmed = remember(sessionId, fieldOfView) { mutableSetOf<BufferedFrame>() }
+    LaunchedEffect(sessionId, stitchJob, fieldOfView, refinementEnabled, warpEnabled) {
+        if (stitchJob != null || !refinementEnabled || !warpEnabled) return@LaunchedEffect
+        snapshotFlow { bufferedFrames }.collect { frames ->
+            for (frame in frames) {
+                if (frame.pitchDegrees < -14f || frame in warmed) continue
+                withContext(Dispatchers.Default) {
+                    runCatching { PhotoSphereStitcher.prepareFeatures(frame.file, deviceProfile.stitchMaxInputDimension, fieldOfView.horizontalDegrees) }
+                        .onFailure { Logging.w("Feature preparation skipped", it) }
+                }
+                warmed.add(frame)
+            }
+        }
+    }
+    DisposableEffect(sessionId) {
+        onDispose { PhotoSphereStitcher.clearFeatures() }
+    }
     val torchCamera = boundCamera?.takeIf { it.cameraInfo.hasFlashUnit() && stitchJob == null }
     // Observe the hardware, including shutdown by the HAL. CameraX resets the
     // torch on close, so restore the user's choice on resume or a new binding.
@@ -572,7 +587,7 @@ fun PhotoSphereCameraScreen(
             if (camera == null) return@launch
             snapshotFlow { torchRequested }.collect { wanted ->
                 if (!wanted && !torchOn) return@collect
-                val relock = isThreeALocked
+                val relock = isAeLocked
                 meteringTorch = true
                 if (relock) setAeLocked(false)
                 try {
@@ -631,6 +646,7 @@ fun PhotoSphereCameraScreen(
     /** Clears the guidance state so the next sphere starts from scratch. */
     suspend fun resetGuidance() {
         coordinator.reset()
+        repairRounds = 0
         extraAngles = floatArrayOf()
         planStartYawDegrees = Float.NaN
         isHolding = false
@@ -709,8 +725,8 @@ fun PhotoSphereCameraScreen(
     // bind can be retried without leaving and re-entering the screen.
     LaunchedEffect(lifecycleOwner, previewView, bindAttempt) {
         cameraError = null
-        isThreeALocked = false
-        hasLockedOnce = false
+        isAeLocked = false
+        meteringReady = false
         val cameraProvider = try {
             context.awaitCameraProvider()
         } catch (e: Exception) {
@@ -734,57 +750,21 @@ fun PhotoSphereCameraScreen(
             CameraSelector.DEFAULT_BACK_CAMERA
         }
 
-        // Exposure, white balance and focus are held for the whole session (see
-        // SphereCaptureProfile): a sphere's seams are exposure and colour seams,
-        // so no frame is allowed to re-meter on its own. The locks must not sit
-        // in the stream's very first request, though — locking AE from frame one
-        // freezes the exposure at the HAL's stream-start defaults (a short
-        // exposure and low ISO chosen for a bright scene), so a dark scene never
-        // brightens and the night viewfinder stays black. The session starts
-        // with the 3A running, waits for it to converge on the scene, and locks
-        // to the values it settled on (see [lockThreeA]). Stills inherit these
-        // session-level locks, and none is taken before the first lock.
-        //
-        // Both holders are atomic: the convergence callback runs on the camera
-        // thread while the bind (and the 6 s timeout fallback) run on the main
-        // thread, so a plain local var would be a data race. `camera2Control`
-        // also becomes readable before the bind assigns it, so the guard has to
-        // survive a null read and let the timeout retry.
+        // Keep ISO and shutter automatic. Hold white balance once metering
+        // settles so neighbouring views do not acquire different colour casts.
         val camera2Control = AtomicReference<Camera2CameraControl?>(null)
-        val threeALocked = AtomicBoolean(false)
-        // Locks AE and AWB on the repeating request. Deliberately a lambda
-        // (rather than a local fun) so the session capture callback below can
-        // capture it. Called from the camera thread when the 3A converges, and
-        // from the main thread by the timeout fallback; `addCaptureRequestOptions`
-        // is safe from either. The options are applied to the session's repeating
-        // request — the preview — and to the stills, keeping the viewfinder and
-        // every frame on one exposure and colour temperature.
-        val lockThreeA = {
-            // CAS states the intent: whichever caller wins the flag applies the
-            // options once, and a caller that found no control yet leaves the
-            // flag clear so the timeout can try again. A failed apply releases
-            // the claim so the timeout retries it.
+        val settledOnce = AtomicBoolean(false)
+        val finishMetering = {
             val control = camera2Control.get()
-            if (control != null && threeALocked.compareAndSet(false, true)) {
-                runCatching {
-                    control.addCaptureRequestOptions(
-                        CaptureRequestOptions.Builder()
-                            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, true)
-                            .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, true)
-                            .build()
-                    )
+            if (boundCamera != null && settledOnce.compareAndSet(false, true)) {
+                if (control != null && profile.awbLockSupported) runCatching {
+                    control.addCaptureRequestOptions(CaptureRequestOptions.Builder()
+                        .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, true).build())
                 }
-                    .onSuccess {
-                        isThreeALocked = true
-                        hasLockedOnce = true
-                        Logging.i("AE/AWB locked")
-                    }
-                    .onFailure { error ->
-                        threeALocked.set(false)
-                        Logging.w("Could not lock 3A", error)
-                    }
+                meteringReady = true
             }
         }
+
         val preview = Preview.Builder()
             // Pinned to the stills' shape. Left to itself CameraX picks a
             // preview close to the display's aspect ratio — 16:9 or taller on a
@@ -802,15 +782,6 @@ fun PhotoSphereCameraScreen(
             .also { builder ->
                 val extender = Camera2Interop.Extender(builder)
                 applySphereCaptureOptions(extender, profile)
-                // Watch the repeating request for the 3A settling, then lock AE
-                // and AWB to the converged values. The exposure ramps up over the
-                // first moments in low light, so locking when the HAL reports
-                // CONVERGED (or FLASH_REQUIRED, the dark-scene equivalent when
-                // flash is off) pins the session to an exposure that is actually
-                // bright enough — instead of the stream-start default that left
-                // the night viewfinder black. [lockThreeA] is idempotent and
-                // null-guarded, so the first settled frame that arrives after the
-                // camera control is ready wins and the rest are no-ops.
                 extender.setSessionCaptureCallback(
                     object : CameraCaptureSession.CaptureCallback() {
                         override fun onCaptureCompleted(
@@ -821,7 +792,7 @@ fun PhotoSphereCameraScreen(
                             val state = result.get(CaptureResult.CONTROL_AE_STATE)
                             val settled = state == CaptureResult.CONTROL_AE_STATE_CONVERGED ||
                                 state == CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED
-                            if (settled) lockThreeA()
+                            if (settled) finishMetering()
                         }
                     }
                 )
@@ -906,10 +877,10 @@ fun PhotoSphereCameraScreen(
             // means the HAL offers no compensation and the slider stays hidden.
             val evRange = camera.cameraInfo.exposureState.exposureCompensationRange
             exposureRange = evRange.lower..evRange.upper
-            exposureIndex = camera.cameraInfo.exposureState.exposureCompensationIndex
+
             // Re-apply the requested compensation on the fresh session so a
             // rebind does not silently drop a manual brightness adjustment.
-            applyExposure(exposureIndex, force = true)
+            if (evRange.lower < evRange.upper) applyExposure(exposureIndex, force = true)
             // The lens that answered, not the one that was asked for: a filter
             // that matched nothing, or a device that substitutes a logical
             // camera, both land here and both would otherwise leave the optics
@@ -949,13 +920,9 @@ fun PhotoSphereCameraScreen(
                 }
             }
 
-            // Some HALs never report CONVERGED for a scene; by the timeout the
-            // repeating request has long since settled, so locking then is still
-            // locking to a real exposure rather than the stream-start default.
-            // The callback wins the race on devices that do report convergence.
             scope.launch {
-                delay(THREE_A_LOCK_TIMEOUT_MS)
-                lockThreeA()
+                delay(METERING_TIMEOUT_MS)
+                if (boundCamera === camera) finishMetering()
             }
         } catch (e: Exception) {
             Logging.e("Camera binding failed", e)
@@ -1039,7 +1006,7 @@ fun PhotoSphereCameraScreen(
                 // still fired mid-convergence is pinned to whatever exposure
                 // has been reached so far — on a dark scene, near black. A
                 // later manual unlock (brightness slider) does not re-arm this.
-                canTrigger = hasLockedOnce && !meteringTorch && (skipAdviceNow ||
+                canTrigger = meteringReady && !meteringTorch && (skipAdviceNow ||
                     lensAdvice?.valid(coordinator.guidance.value.activeIndex, SystemClock.elapsedRealtime()) != true),
                 createPlan = { yawNow ->
                     // Rebuilt on the bearing it was originally anchored at
@@ -1377,13 +1344,14 @@ fun PhotoSphereCameraScreen(
                 ) { stitchProgress.value = it }
                     .onSuccess { sphere ->
                         val stitched = try {
-                            // Offer one optional pass, only for completed live spheres.
-                            // The user can keep this very render without recomputing it.
-                            if (suggestions.isNotEmpty() && extraAngles.isEmpty() &&
-                                coordinator.guidance.value.isComplete && frames.size + suggestions.size <= 96
-                            ) {
+                            // Re-evaluate the actual new cut. Never request an
+                            // unbounded series of passes in a high-parallax room.
+                            val budget = minOf(if (repairRounds == 0) 4 else 3,
+                                7 - extraAngles.size / 2, 96 - frames.size).coerceAtLeast(0)
+                            val offered = suggestions.take(budget)
+                            if (offered.isNotEmpty() && repairRounds < 2 && coordinator.guidance.value.isComplete) {
                                 val review = withContext(Dispatchers.Default) {
-                                    SeamReview(suggestions.map { it to seamPreview(sphere, centerYaw, it) })
+                                    SeamReview(offered.map { it to seamPreview(sphere, centerYaw, it) })
                                 }
                                 seamReview = review
                                 val chosen = try {
@@ -1392,7 +1360,8 @@ fun PhotoSphereCameraScreen(
                                     seamReview = null
                                 }
                                 if (chosen.isNotEmpty() && coordinator.addSeamTargets(chosen)) {
-                                    extraAngles = chosen.flatMap { listOf(it.yawDegrees, it.pitchDegrees) }.toFloatArray()
+                                    repairRounds++
+                                    extraAngles += chosen.flatMap { listOf(it.yawDegrees, it.pitchDegrees) }.toFloatArray()
                                     SphereImageStore.writeDebugCaptureSummary(
                                         context, buffer.sessionId.value, fieldOfView.horizontalDegrees,
                                         fieldOfView.verticalDegrees, optics.portraitRotationDegrees,
@@ -1692,10 +1661,11 @@ fun PhotoSphereCameraScreen(
                 onTogglePerceptualSeam = { perceptualSeamEnabled = !perceptualSeamEnabled },
                 evIndex = exposureIndex,
                 evRange = exposureRange,
-                aeLocked = isThreeALocked,
+                evStep = boundCamera?.cameraInfo?.exposureState?.exposureCompensationStep?.toFloat() ?: 0f,
+                aeLocked = isAeLocked,
                 showExposure = showExposure,
                 onEvChange = { applyExposure(it) },
-                onToggleAeLock = { setAeLocked(!isThreeALocked) },
+                onToggleAeLock = { setAeLocked(!isAeLocked) },
                 frameCount = bufferedFrames.size,
                 canSaveFrames = bufferedFrames.isNotEmpty() && stitchJob == null,
                 onSaveFrames = { showSaveFramesDialog = true },
@@ -1914,6 +1884,7 @@ fun CaptureHud(
     onTogglePerceptualSeam: () -> Unit,
     evIndex: Int,
     evRange: IntRange?,
+    evStep: Float,
     aeLocked: Boolean,
     showExposure: Boolean,
     onEvChange: (Int) -> Unit,
@@ -2277,6 +2248,7 @@ fun CaptureHud(
                 ExposureRow(
                     evIndex = evIndex,
                     evRange = evRange,
+                    evStep = evStep,
                     aeLocked = aeLocked,
                     onEvChange = onEvChange,
                     onToggleAeLock = onToggleAeLock,
@@ -2288,16 +2260,11 @@ fun CaptureHud(
     }
 }
 
-/**
- * Live brightness: exposure-compensation slider.
- *
- * Dragging the slider adjusts exposure compensation. Lock indicators are
- * omitted for a clean UI; the capture pipeline manages exposure state.
- */
 @Composable
 fun ExposureRow(
     evIndex: Int,
     evRange: IntRange,
+    evStep: Float,
     aeLocked: Boolean,
     onEvChange: (Int) -> Unit,
     onToggleAeLock: () -> Unit,
@@ -2314,11 +2281,9 @@ fun ExposureRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = stringResource(R.string.exposure_brightness),
-                style = MaterialTheme.typography.labelMedium,
-                color = GlassContentDim,
-            )
+            TextButton(onClick = onToggleAeLock) {
+                Text(if (aeLocked) "AE fissa" else "AE auto", color = GlassContent)
+            }
             Slider(
                 value = evIndex.toFloat(),
                 onValueChange = { onEvChange(it.roundToInt()) },
@@ -2327,7 +2292,7 @@ fun ExposureRow(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = stringResource(R.string.exposure_ev_value, evIndex),
+                text = "EV %+.2f".format(evIndex * evStep),
                 style = MaterialTheme.typography.labelMedium,
                 color = GlassContent,
             )
