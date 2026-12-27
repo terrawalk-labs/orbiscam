@@ -1,3 +1,10 @@
+# [1.1.0](https://github.com/terrawalk-labs/orbiscam/compare/v1.0.0...v1.1.0) (2026-12-27)
+
+
+### Features
+
+* improve handheld panorama stitching and guide targeted repair shots ([639860a](https://github.com/terrawalk-labs/orbiscam/commit/639860a8dbb43931dbe638c57177d38101114032))
+
 # 1.0.0 (2026-12-25)
 
 
