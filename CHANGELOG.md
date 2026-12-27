@@ -1,3 +1,10 @@
+# [1.2.0](https://github.com/terrawalk-labs/orbiscam/compare/v1.1.0...v1.2.0) (2026-12-27)
+
+
+### Features
+
+* guide indoor and outdoor surveys and refine panorama capture ([469fefe](https://github.com/terrawalk-labs/orbiscam/commit/469fefe72196a54f0f650b8b13907cca7ae68636))
+
 # [1.1.0](https://github.com/terrawalk-labs/orbiscam/compare/v1.0.0...v1.1.0) (2026-12-27)
 
 
